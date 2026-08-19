@@ -104,25 +104,32 @@ export function wireToolbar(root, editor, viewer, actions = {}) {
     editor.setStyle({ [key]: e.target.type === 'color' ? e.target.value : Number(e.target.value) });
   });
 
-  // 한 번 쓰고 끝나는 도구는 자동으로 선택 모드로 돌아간다
+  // 한 번 쓰고 끝나는 도구(글상자·이미지·서명·도장)는 놓자마자 선택 모드로 돌아간다
   const ONE_SHOT = new Set([ANNOT.TEXT, ANNOT.IMAGE, ANNOT.SIGN, ANNOT.STAMP]);
   const origAdd = editor._add.bind(editor);
   editor._add = (partial) => {
     const a = origAdd(partial);
-    if (ONE_SHOT.has(a.type)) setActive((editor.tool = null));
+    if (ONE_SHOT.has(a.type)) {
+      // 방금 만든 것은 선택된 채로 두고 도구만 해제한다
+      const justAdded = editor.selectedId;
+      editor.setTool(null);
+      editor.select(justAdded);
+      setActive(null);
+    }
     return a;
+  };
+
+  const SHORTCUTS = {
+    v: null, t: ANNOT.TEXT, h: ANNOT.HIGHLIGHT, p: ANNOT.INK,
+    r: ANNOT.RECT, a: ANNOT.ARROW,
   };
 
   document.addEventListener('keydown', (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.target.matches('input, textarea, select') || e.target.isContentEditable) return;
 
-    if (e.key === 'Escape') return setActive((editor.tool = null, editor.setTool(null), null));
+    if (e.key === 'Escape') return choose(editor.tool); // 같은 도구를 고르면 해제된다
 
-    const SHORTCUTS = {
-      v: null, t: ANNOT.TEXT, h: ANNOT.HIGHLIGHT, p: ANNOT.INK,
-      r: ANNOT.RECT, a: ANNOT.ARROW,
-    };
     const key = e.key.toLowerCase();
     if (key in SHORTCUTS) {
       editor.setTool(SHORTCUTS[key]);
