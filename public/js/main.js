@@ -15,7 +15,8 @@ import { buildPdf, readDocumentInfo } from './editor/export.js';
 import { collectValues, fieldsHtml, fillFields, readFields } from './editor/forms.js';
 import { deletePages, extractPages, mergePdf, movePage, pdfFromImages, rotatePages } from './editor/pages.js';
 import { chooseStamp, openStampSettings } from './stamps.js';
-import { migrateLegacy } from './stamplib.js';
+import { migrateLegacy, ptToMm } from './stamplib.js';
+import { ANNOT_LABEL } from './constants.js';
 
 /** 지금 편집 중인 문서 */
 const doc = {
@@ -163,6 +164,7 @@ async function mountEditor() {
 
   editor = new AnnotationEditor(viewer, { onChange: () => onEdit() });
   editor.onError = (m) => toast(m, 'err');
+  editor.onSelect = () => updateStatus(); // 고른 표시의 크기를 상태 막대에 보여 준다
   // 고르지 않은 채로 찍으려 하면 고르는 창을 띄운다
   editor.onNeedStamp = async (kind) => {
     const item = await chooseStamp(kind);
@@ -549,6 +551,16 @@ async function showInfo() {
 
 // ─────────────────────────────  상태 표시  ─────────────────────────────
 
+/** 고른 표시의 크기를 mm 로 알려 준다 — 손잡이로 끌 때 얼마나 커졌는지 보이게 */
+function selectionInfo() {
+  const a = editor?.items.find((x) => x.id === editor.selectedId);
+  if (!a) return '';
+  const w = ptToMm(Math.abs(a.w)).toFixed(0);
+  const h = ptToMm(Math.abs(a.h)).toFixed(0);
+  const label = a.data?.name || ANNOT_LABEL[a.type] || '표시';
+  return `${label} · ${w} × ${h}mm`;
+}
+
 function updateStatus() {
   const open = !!doc.bytes;
   $('[data-editor-only]').hidden = !open;
@@ -566,9 +578,13 @@ function updateStatus() {
 
   $('[data-pageinfo]').textContent = `${viewer.currentPage} / ${viewer.pageCount}쪽`;
   $('[data-zoom]').textContent = `${Math.round(viewer.scale * 100)}%`;
-  $('[data-status-msg]').textContent = editor?.count
-    ? `표시 ${editor.count}개${isDirty() ? ' · 저장 안 됨' : ''}`
-    : (files.canOverwrite ? '' : '이 브라우저에서는 저장 시 새 파일로 내려받습니다');
+
+  const selected = selectionInfo();
+  $('[data-status-msg]').textContent = selected
+    ? selected
+    : editor?.count
+      ? `표시 ${editor.count}개${isDirty() ? ' · 저장 안 됨' : ''}`
+      : (files.canOverwrite ? '' : '이 브라우저에서는 저장 시 새 파일로 내려받습니다');
 }
 
 function resetDoc() {

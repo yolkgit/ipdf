@@ -5,8 +5,12 @@
  * 저장할 때 한 번에 굽는다(editor/export.js). 그래서 실행 취소가 자유롭고,
  * 저장하기 전까지는 원본이 그대로 남는다.
  */
-import { ANNOT, MAX_IMAGE_BYTES } from '../constants.js';
+import { ANNOT, IMAGE_TYPES, MAX_IMAGE_BYTES } from '../constants.js';
 import { pickFile } from '../files.js';
+import { mmToPt, widthMmOf } from '../stamplib.js';
+
+/** 무엇을 찍을지 먼저 고르는 도구 — 이미 찍힌 것을 누르면 새로 찍지 않고 옮긴다 */
+const STAMP_TOOLS = new Set([ANNOT.SIGN, ANNOT.STAMP]);
 
 const HANDLE_MIN = 8; // PDF pt 기준 최소 크기
 
@@ -94,13 +98,23 @@ export class AnnotationEditor {
     this._changed();
   }
 
+  /**
+   * 표시를 고른다.
+   * 크기 조절 손잡이와 삭제 단추는 고른 것에만 붙으므로, 클래스만 바꾸지 말고
+   * 해당 페이지를 다시 그려야 한다. (안 그러면 방금 찍은 도장에 손잡이가 안 보인다)
+   */
   select(id) {
+    const prev = this.selectedId;
+    if (prev === id) return;
     this.selectedId = id;
-    for (const p of this.viewer.pages.values()) {
-      for (const node of p.wrap.querySelectorAll('.annot')) {
-        node.classList.toggle('is-selected', Number(node.dataset.id) === id);
-      }
+
+    const pages = new Set();
+    for (const target of [prev, id]) {
+      const item = this.items.find((a) => a.id === target);
+      if (item) pages.add(item.page);
     }
+    for (const page of pages) this.renderPage(page);
+
     this.onSelect?.(this.items.find((a) => a.id === id) ?? null);
   }
 
@@ -392,15 +406,28 @@ export class AnnotationEditor {
     if (!pageNo) return;
 
     const hit = e.target.closest('.annot');
+    const onHandle = !!e.target.dataset.resize;
+    const isSelected = hit && Number(hit.dataset.id) === this.selectedId;
 
-    // 이미 있는 주석을 잡은 경우 → 이동 / 크기 조절
-    if (hit && !this.tool) {
+    /*
+     * 이미 있는 표시를 잡았으면 새로 그리지 않고 그것을 옮긴다.
+     * 도구가 켜져 있어도 아래 경우에는 이동이 우선이다:
+     *   - 크기 조절 손잡이를 잡았을 때
+     *   - 방금 놓아서 선택돼 있는 것을 잡았을 때  ← 찍고 바로 위치를 미세조정하는 흐름
+     *   - 서명·도장 도구로 이미 찍힌 도장을 눌렀을 때 (한 번 고르면 도구가 계속 켜져 있어서,
+     *     이걸 안 하면 도장을 눌러도 그 위에 또 찍히기만 한다)
+     * 사각형·형광펜처럼 끌어서 그리는 도구는 기존 표시 위에 겹쳐 그릴 일이 있으므로 그대로 둔다.
+     */
+    const hitIsStamp = STAMP_TOOLS.has(hit?.dataset.type);
+    const preferMove = !this.tool || onHandle || isSelected || (STAMP_TOOLS.has(this.tool) && hitIsStamp);
+
+    if (hit && preferMove) {
       const a = this.items.find((x) => x.id === Number(hit.dataset.id));
       if (!a) return;
       this.select(a.id);
       if (document.activeElement?.isContentEditable) return;
       e.preventDefault();
-      this._beginDrag(e, a, e.target.dataset.resize ? 'resize' : 'move');
+      this._beginDrag(e, a, onHandle ? 'resize' : 'move');
       return;
     }
 
@@ -441,8 +468,18 @@ export class AnnotationEditor {
         a.w = Math.max(HANDLE_MIN, before.w + dx);
         a.h = Math.max(HANDLE_MIN, before.h - dy);
         a.y = before.y + Math.min(dy, before.h - HANDLE_MIN);
+
+        // 도장·서명·이미지는 원본 비율을 지킨다 (찌그러지면 보기 흉하다).
+        // Shift 를 누르고 있으면 자유롭게 늘린다.
+        const keepRatio = IMAGE_TYPES.has(a.type) && !ev.shiftKey && before.w && before.h;
+        if (keepRatio) {
+          const ratio = before.h / before.w;
+          a.h = Math.max(HANDLE_MIN, a.w * ratio);
+          a.y = before.y + before.h - a.h;
+        }
       }
       this.renderPage(a.page);
+      this.onSelect?.(a); // 끄는 동안에도 크기를 보여 주기 위해
     };
 
     const up = () => {
@@ -592,8 +629,8 @@ export class AnnotationEditor {
     }
 
     const { width, height } = await imageSize(item.dataUrl);
-    // 도장은 실제 인감만 하게, 서명은 조금 넓게 시작한다
-    const w = kind === 'stamp' ? 48 : 90;
+    // 보관함에 정해 둔 크기(mm)대로 찍는다. 찍은 뒤 손잡이로 더 조절할 수 있다.
+    const w = mmToPt(widthMmOf(item));
     const h = (height / width) * w;
 
     this._add({
@@ -636,8 +673,8 @@ export class AnnotationEditor {
       ...partial,
     };
     this.items.push(a);
+    this.select(a.id); // 선택하면서 페이지를 다시 그린다 (손잡이가 함께 붙는다)
     this.renderPage(a.page);
-    this.select(a.id);
     this._changed();
     return a;
   }

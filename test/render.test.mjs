@@ -245,6 +245,27 @@ test('서명·도장 이미지가 여러 개 찍힌다', async () => {
   assert.notEqual(colorAt(도장A), colorAt(도장B), '두 도장이 같은 그림으로 찍혔다');
 });
 
+test('도장 크기(mm)가 PDF 단위(pt)로 정확히 환산된다', async () => {
+  const { DEFAULT_WIDTH_MM, MAX_WIDTH_MM, MIN_WIDTH_MM, clampWidthMm, mmToPt, ptToMm, widthMmOf } =
+    await import('../public/js/stamplib.js');
+
+  // A4 가로가 210mm = 595.28pt 라는 사실로 환산이 맞는지 본다
+  assert.ok(Math.abs(mmToPt(210) - 595.28) < 0.1, 'mm→pt 환산이 틀렸다');
+  assert.ok(Math.abs(ptToMm(mmToPt(18)) - 18) < 1e-9, '되돌리면 같은 값이어야 한다');
+
+  // 흔한 도장 크기가 상식적인 pt 로 나오는지
+  assert.ok(Math.abs(mmToPt(18) - 51.02) < 0.1, '18mm 도장은 약 51pt');
+
+  assert.equal(clampWidthMm(999, 'stamp'), MAX_WIDTH_MM, '너무 큰 값은 잘라야 한다');
+  assert.equal(clampWidthMm(0.1, 'stamp'), MIN_WIDTH_MM, '너무 작은 값은 잘라야 한다');
+  assert.equal(clampWidthMm('abc', 'stamp'), DEFAULT_WIDTH_MM.stamp, '숫자가 아니면 기본값');
+  assert.equal(clampWidthMm(undefined, 'sign'), DEFAULT_WIDTH_MM.sign);
+
+  // 크기를 정하기 전에 등록해 둔 것도 기본값으로 채워져야 한다
+  assert.equal(widthMmOf({ kind: 'stamp' }), DEFAULT_WIDTH_MM.stamp);
+  assert.equal(widthMmOf({ kind: 'sign', widthMm: 25 }), 25);
+});
+
 test('주석이 없으면 폰트를 넣지 않는다 — 빈 저장은 가벼워야 한다', async () => {
   const { bytes } = await renderWith([]);
   assert.ok(bytes.length < 3000, `주석 없는 PDF가 너무 크다 (${bytes.length}바이트)`);

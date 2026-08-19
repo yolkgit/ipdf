@@ -9,8 +9,8 @@ import { SignPad, makeNameStamp } from './editor/signpad.js';
 import { pickFile } from './files.js';
 import { MAX_IMAGE_BYTES } from './constants.js';
 import {
-  KIND, KIND_LABEL, addStamp, deleteStamp, listStamps, preferredStamp,
-  rememberLast, updateStamp,
+  KIND, KIND_LABEL, MAX_WIDTH_MM, MIN_WIDTH_MM, addStamp, deleteStamp, listStamps,
+  preferredStamp, rememberLast, updateStamp, widthMmOf,
 } from './stamplib.js';
 
 /**
@@ -57,6 +57,10 @@ export async function openStampSettings(focus = KIND.STAMP) {
                 <img src="${it.dataUrl}" alt="${it.name}">
                 <input class="stampitem__name" value="${it.name}" maxlength="20" data-rename
                        title="이름을 고칠 수 있습니다">
+                <label class="stampitem__size" title="문서에 찍힐 가로 크기">
+                  <input type="number" data-size value="${widthMmOf(it)}"
+                         min="${MIN_WIDTH_MM}" max="${MAX_WIDTH_MM}" step="1"> mm
+                </label>
                 <button class="btn btn--sm btn--ghost" data-del style="color:var(--danger)">삭제</button>
               </div>`).join('')
           : html`<p class="hint" style="padding:18px 4px">
@@ -78,13 +82,20 @@ export async function openStampSettings(focus = KIND.STAMP) {
         draw();
       });
 
-      // 이름 고치기 — 다 쓰고 포커스를 옮기면 저장된다
+      // 이름·크기 고치기 — 다 쓰고 포커스를 옮기면 저장된다
       listEl.addEventListener('change', async (e) => {
-        const input = e.target.closest('[data-rename]');
-        if (!input) return;
-        const id = input.closest('[data-id]').dataset.id;
-        await updateStamp(id, { name: input.value });
-        changed = true;
+        const row = e.target.closest('[data-id]');
+        if (!row) return;
+
+        if (e.target.matches('[data-rename]')) {
+          await updateStamp(row.dataset.id, { name: e.target.value });
+          changed = true;
+        }
+        if (e.target.matches('[data-size]')) {
+          const saved = await updateStamp(row.dataset.id, { widthMm: e.target.value });
+          e.target.value = widthMmOf(saved); // 범위를 벗어난 값은 되돌려 보여 준다
+          changed = true;
+        }
       });
 
       listEl.addEventListener('click', async (e) => {
@@ -194,10 +205,13 @@ export async function chooseStamp(kind) {
           <button class="stamppick__item ${it.id === lastId ? 'is-last' : ''}" data-pick="${it.id}">
             <img src="${it.dataUrl}" alt="${it.name}">
             <span>${it.name}</span>
+            <em>${widthMmOf(it)}mm</em>
           </button>`).join(''))}
       </div>
       <p class="hint" style="margin-top:12px">
-        고른 뒤 문서를 눌러 찍습니다. 여러 곳에 이어서 찍을 수 있고, 끝내려면 Esc 를 누르세요.</p>`,
+        고른 뒤 문서를 눌러 찍습니다. 여러 곳에 이어서 찍을 수 있고, 끝내려면 Esc 를 누르세요.<br>
+        찍은 뒤에는 끌어서 옮기거나 모서리 손잡이로 크기를 바꿀 수 있습니다.
+        늘 쓰는 크기는 <b>보관함 관리</b>에서 mm 로 정해 두세요.</p>`,
     footer: '<button class="btn" data-close="cancel">취소</button><button class="btn" data-act="manage">보관함 관리</button>',
     onMount(body, close, dlg) {
       body.addEventListener('click', (e) => {

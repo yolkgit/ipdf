@@ -9,6 +9,22 @@ import { STORE, tx } from './db.js';
 export const KIND = { SIGN: 'sign', STAMP: 'stamp' };
 export const KIND_LABEL = { sign: '서명', stamp: '도장' };
 
+/** PDF는 pt(1/72인치)로 재고 사람은 mm로 말한다 */
+export const MM_TO_PT = 72 / 25.4;
+export const mmToPt = (mm) => mm * MM_TO_PT;
+export const ptToMm = (pt) => pt / MM_TO_PT;
+
+/** 찍히는 기본 가로 크기(mm). 막도장이 보통 15~18mm, 법인 인감이 20~30mm 정도다. */
+export const DEFAULT_WIDTH_MM = { stamp: 18, sign: 32 };
+export const MIN_WIDTH_MM = 3;
+export const MAX_WIDTH_MM = 120;
+
+export const clampWidthMm = (mm, kind) => {
+  const n = Number(mm);
+  if (!Number.isFinite(n) || n <= 0) return DEFAULT_WIDTH_MM[kind] ?? 18;
+  return Math.min(Math.max(n, MIN_WIDTH_MM), MAX_WIDTH_MM);
+};
+
 /**
  * 보관하기 전에 이미지를 줄인다.
  * 도장·서명은 문서에서 기껏해야 몇 cm 크기라 720px 이면 충분하다.
@@ -47,12 +63,14 @@ export async function listStamps(kind) {
 
 export const getStamp = (id) => tx(STORE.STAMPS, 'readonly', (s) => s.get(id));
 
-export async function addStamp({ name, kind, dataUrl }) {
+export async function addStamp({ name, kind, dataUrl, widthMm }) {
+  const k = kind === KIND.SIGN ? KIND.SIGN : KIND.STAMP;
   const item = {
     id: crypto.randomUUID(),
-    name: (name || '').trim() || defaultName(kind),
-    kind: kind === KIND.SIGN ? KIND.SIGN : KIND.STAMP,
+    name: (name || '').trim() || defaultName(k),
+    kind: k,
     dataUrl: await shrinkImage(dataUrl),
+    widthMm: clampWidthMm(widthMm ?? DEFAULT_WIDTH_MM[k], k),
     order: (await listStamps()).length,
     createdAt: Date.now(),
   };
@@ -65,9 +83,14 @@ export async function updateStamp(id, patch) {
   if (!item) return null;
   const next = { ...item, ...patch };
   if (patch.name !== undefined) next.name = String(patch.name).trim() || item.name;
+  if (patch.widthMm !== undefined) next.widthMm = clampWidthMm(patch.widthMm, item.kind);
   await tx(STORE.STAMPS, 'readwrite', (s) => s.put(next));
   return next;
 }
+
+/** 크기를 정하기 전에 등록해 둔 것도 기본값으로 채워 준다 */
+export const widthMmOf = (item) =>
+  clampWidthMm(item?.widthMm ?? DEFAULT_WIDTH_MM[item?.kind] ?? 18, item?.kind);
 
 export const deleteStamp = (id) => tx(STORE.STAMPS, 'readwrite', (s) => s.delete(id));
 
