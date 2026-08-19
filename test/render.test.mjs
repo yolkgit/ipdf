@@ -1,144 +1,199 @@
 /**
- * 최종본이 실제로 "보이는지" 검사한다.
+ * 저장된 PDF가 실제로 "보이는지" 검사한다.
  *
- * 이 파일이 존재하는 이유: 텍스트 추출(getTextContent)만 확인하면 글자가 화면에
- * 전혀 안 나오는 PDF도 통과한다. pdf-lib 의 subset:true 가 CJK 글리프를 깨뜨리는데
- * ToUnicode 표는 멀쩡히 남기 때문이다 (pdf-lib #1232).
- * 그래서 여기서는 반드시 픽셀을 세어 확인한다.
+ * 이 파일이 존재하는 이유:
+ * 텍스트 추출(getTextContent)만 확인하면 글자가 화면에 전혀 안 나오는 PDF도 통과한다.
+ * pdf-lib 의 subset:true 가 CJK 글리프를 깨뜨리는데 ToUnicode 표는 멀쩡히 남기 때문이다
+ * (pdf-lib #1232). 그래서 여기서는 반드시 픽셀을 세어 확인한다.
+ *
+ * 브라우저와 똑같은 코드(public/js/…)를 그대로 불러다 쓴다. WASM 을 어디서 읽는지만 다르다.
  */
-import './helpers.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { createCanvas } from '@napi-rs/canvas';
+import { PDFDocument } from 'pdf-lib';
+import fontkit from '@pdf-lib/fontkit';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
-import { db, makeDoc, makeUser, reload } from './helpers.mjs';
-import { act, setLine, submit } from '../server/workflow.js';
-import { buildFlattenedPdf } from '../server/finalize.js';
-import { originalFileOf } from '../server/storage.js';
-import { ANNOT } from '../shared/constants.mjs';
 
+import { subsetFont, useHarfbuzz } from '../public/js/fontsubset.js';
+import { drawAnnotation, sanitizeText, wrapText } from '../public/js/editor/draw.js';
+
+const url = (p) => new URL(p, import.meta.url);
+
+// 브라우저의 fetch 대신 파일에서 읽어 같은 서브셋 코드를 돌린다
+useHarfbuzz(async () => {
+  const wasm = await readFile(url('../public/vendor/hb-subset.wasm'));
+  const { instance } = await WebAssembly.instantiate(wasm);
+  return instance.exports;
+});
+
+const fullFont = await readFile(url('../public/fonts/NotoSansKR-VF.ttf'));
+
+const A4 = [595.28, 841.89];
 const SCALE = 2;
 
-/** PDF 한 쪽을 렌더해서 픽셀 데이터를 돌려준다 */
-async function renderPage(bytes, pageNo = 1) {
+/** 주석을 그린 A4 한 장을 만들어 픽셀까지 얻는다 */
+async function renderWith(annotations) {
+  const text = sanitizeText(annotations.map((a) => a.data?.text ?? '').join(''));
+  const doc = await PDFDocument.create();
+  doc.registerFontkit(fontkit);
+
+  const font = text.trim()
+    ? await doc.embedFont(await subsetFont(fullFont, ` ×√→·?${text}`), { subset: false })
+    : null;
+
+  const page = doc.addPage(A4);
+  for (const a of annotations) await drawAnnotation(page, a, { font, embedImage: async () => null });
+  const bytes = await doc.save();
+
   const pdf = await getDocument({ data: new Uint8Array(bytes), useSystemFonts: false }).promise;
-  const page = await pdf.getPage(pageNo);
-  const viewport = page.getViewport({ scale: SCALE });
-  const canvas = createCanvas(Math.ceil(viewport.width), Math.ceil(viewport.height));
+  const vp = (await pdf.getPage(1)).getViewport({ scale: SCALE });
+  const canvas = createCanvas(Math.ceil(vp.width), Math.ceil(vp.height));
   const ctx = canvas.getContext('2d');
   ctx.fillStyle = '#fff';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
-  await page.render({ canvasContext: ctx, viewport }).promise;
-  return { canvas, data: ctx.getImageData(0, 0, canvas.width, canvas.height).data };
+  await (await pdf.getPage(1)).render({ canvasContext: ctx, viewport: vp }).promise;
+
+  return { bytes, canvas, data: ctx.getImageData(0, 0, canvas.width, canvas.height).data };
 }
 
-/** PDF 좌표 사각형 안의 어두운 픽셀 수 (PDF는 좌하단, 화면은 좌상단 원점) */
-function inkIn({ canvas, data }, { x, y, w, h }, pageHeightPt) {
+/**
+ * PDF 좌표 사각형 안에서 "흰색이 아닌" 픽셀 수 (PDF는 좌하단, 화면은 좌상단 원점).
+ * 형광펜처럼 연한 색도 잡아야 하므로 어두운 픽셀만 세면 안 된다
+ * (연노랑 #ffe957 를 50%로 칠하면 255,244,171 이라 '어둡다' 기준을 통과하지 못한다).
+ */
+function inkIn({ canvas, data }, { x, y, w, h }) {
   const x0 = Math.max(0, Math.floor(x * SCALE));
   const x1 = Math.min(canvas.width, Math.ceil((x + w) * SCALE));
-  const y0 = Math.max(0, Math.floor((pageHeightPt - y - h) * SCALE));
-  const y1 = Math.min(canvas.height, Math.ceil((pageHeightPt - y) * SCALE));
+  const y0 = Math.max(0, Math.floor((A4[1] - y - h) * SCALE));
+  const y1 = Math.min(canvas.height, Math.ceil((A4[1] - y) * SCALE));
 
   let ink = 0;
   for (let py = y0; py < y1; py++) {
     for (let px = x0; px < x1; px++) {
       const i = (py * canvas.width + px) * 4;
-      if (data[i] < 170 || data[i + 1] < 170 || data[i + 2] < 170) ink++;
+      if (data[i] < 250 || data[i + 1] < 250 || data[i + 2] < 250) ink++;
     }
   }
   return ink;
 }
 
-function addAnnotation(doc, author, overrides) {
-  const file = originalFileOf(doc.id);
-  const a = { page: 1, type: ANNOT.TEXT, x: 60, y: 400, w: 400, h: 60, rotation: 0, z: 0, data: {}, ...overrides };
-  db.prepare(
-    `INSERT INTO annotations (doc_id, file_id, page, type, x, y, w, h, rotation, z, data_json, author_id)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
-  ).run(doc.id, file.id, a.page, a.type, a.x, a.y, a.w, a.h, a.rotation, a.z, JSON.stringify(a.data), author.id);
-  return a;
-}
-
-const A4_H = 841.89;
-
-test('한글·한자·기호 주석이 실제로 그려진다 (빈칸이 아니다)', async () => {
-  const kim = makeUser('김기안');
-  const lee = makeUser('이팀장', '팀장');
-  const doc = await makeDoc(kim);
-
-  const box = { x: 60, y: 400, w: 420, h: 60 };
-  addAnnotation(doc, kim, {
-    ...box,
-    data: { text: '생산량 1,250㎡ 배합온도 165℃ 決裁 요청 뷁쒫', size: 16, color: '#000000' },
-  });
-
-  setLine(doc, kim, [{ approverId: lee.id, stepNo: 1, kind: 'approve' }]);
-  submit(doc, kim);
-
-  const img = await renderPage(await buildFlattenedPdf(doc.id, { includeApprovalBox: false }));
-  const ink = inkIn(img, box, A4_H);
-
-  // 글자 30여 자를 16pt로 그렸으면 최소 수천 픽셀은 찍혀야 한다.
-  // subset 버그가 재발하면 이 값이 0에 가까워진다.
-  assert.ok(ink > 1500, `주석 글자가 거의 그려지지 않았다 (잉크 픽셀 ${ink}). 폰트 임베딩을 확인하라.`);
+const textAnnot = ({ data, ...rest }) => ({
+  page: 1, type: 'text', rotation: 0, z: 0,
+  ...rest,
+  data: { size: 20, color: '#000000', padding: 0, ...data },
 });
 
-test('글자마다 실제로 렌더되는지 — 한 글자도 빠지지 않는다', async () => {
-  const kim = makeUser('김기안');
-  const lee = makeUser('이팀장', '팀장');
-  const doc = await makeDoc(kim);
+// ─────────────────────────────  테스트  ─────────────────────────────
 
-  const CHARS = [...'가결재전한자決裁稟議㎡℃￦0Aa뷁'];
-  const CELL = 30;
-  CHARS.forEach((ch, i) => {
-    addAnnotation(doc, kim, {
-      x: 50 + i * CELL, y: 300, w: CELL, h: CELL, z: i,
-      data: { text: ch, size: 20, color: '#000000', padding: 0 },
-    });
-  });
+test('한글·한자·기호가 한 글자도 빠짐없이 그려진다', async () => {
+  const CHARS = [...'가나다결재한글決裁稟議支出㎡℃￦※○△±0Aa뷁쒫쭗핡'];
+  const CELL = 26;
+  const annots = CHARS.map((ch, i) =>
+    textAnnot({ x: 30 + (i % 18) * CELL, y: 700 - Math.floor(i / 18) * CELL, w: CELL, h: CELL, z: i, data: { text: ch } }));
 
-  setLine(doc, kim, [{ approverId: lee.id, stepNo: 1, kind: 'approve' }]);
-  submit(doc, kim);
-
-  const img = await renderPage(await buildFlattenedPdf(doc.id, { includeApprovalBox: false }));
+  const img = await renderWith(annots);
   const blank = CHARS.filter((ch, i) =>
-    inkIn(img, { x: 50 + i * CELL, y: 300, w: CELL, h: CELL }, A4_H) < 20);
+    inkIn(img, { x: 30 + (i % 18) * CELL, y: 700 - Math.floor(i / 18) * CELL, w: CELL, h: CELL }) < 20);
 
-  assert.deepEqual(blank, [], `다음 글자가 화면에 안 나온다: ${blank.join(' ')}`);
+  assert.deepEqual(blank, [], `화면에 안 나오는 글자: ${blank.join(' ')}`);
 });
 
-test('결재란의 직급·이름·전결 표시가 그려진다', async () => {
-  const kim = makeUser('김기안');
-  const lee = makeUser('이팀장', '팀장');
-  const park = makeUser('박부장', '부장');
-  const doc = await makeDoc(kim);
+test('폰트에 없는 글자(✕ ✓)는 비슷한 글자로 바뀌어 빈칸이 되지 않는다', async () => {
+  const box = { x: 40, y: 600, w: 300, h: 40 };
+  const img = await renderWith([textAnnot({ ...box, data: { text: '점검 ✕ 불합격 ✓ 합격' } })]);
+  assert.ok(inkIn(img, box) > 800, '대체 글자가 그려지지 않았다');
 
-  setLine(doc, kim, [
-    { approverId: lee.id, stepNo: 1, kind: 'approve' },
-    { approverId: park.id, stepNo: 2, kind: 'approve', canArbitrate: true },
+  const pdf = await getDocument({ data: new Uint8Array(img.bytes), useSystemFonts: false }).promise;
+  const out = (await (await pdf.getPage(1)).getTextContent()).items.map((i) => i.str).join('');
+  assert.ok(out.includes('×'), '✕ 는 × 로 바뀌어야 한다');
+  assert.ok(out.includes('√'), '✓ 는 √ 로 바뀌어야 한다');
+});
+
+test('서브셋 크기가 글자 수에 비례한다 — 폰트를 통째로 넣고 있지 않다', async () => {
+  const few = await subsetFont(fullFont, '가나다');
+  const many = await subsetFont(fullFont, Array.from({ length: 200 }, (_, i) => String.fromCharCode(0xac00 + i * 13)).join(''));
+
+  assert.ok(few.length < 8 * 1024, `3글자 서브셋이 너무 크다 (${(few.length / 1024).toFixed(0)}KB)`);
+  assert.ok(many.length > few.length, '글자가 늘면 서브셋도 커져야 한다');
+  assert.ok(many.length < 400 * 1024, `200글자 서브셋이 너무 크다 (${(many.length / 1024).toFixed(0)}KB)`);
+  assert.ok(fullFont.length > 5 * 1024 * 1024, '원본 폰트를 제대로 읽지 못했다');
+});
+
+test('좁은 상자에서 한글이 줄바꿈되고, 넘치면 잘린다', async () => {
+  const doc = await PDFDocument.create();
+  doc.registerFontkit(fontkit);
+  const text = '아주 긴 한글 문장을 좁은 상자에 넣어 줄바꿈이 제대로 되는지 확인한다.';
+  const font = await doc.embedFont(await subsetFont(fullFont, ` ${text}`), { subset: false });
+
+  const lines = wrapText(text, font, 11, 120);
+  assert.ok(lines.length >= 3, `줄바꿈이 일어나야 한다 (${lines.length}줄)`);
+  for (const line of lines) {
+    assert.ok(font.widthOfTextAtSize(line, 11) <= 121, `줄이 상자를 넘친다: "${line}"`);
+  }
+
+  const box = { x: 40, y: 600, w: 120, h: 40 };
+  const img = await renderWith([textAnnot({ ...box, data: { text, size: 11 } })]);
+  assert.ok(inkIn(img, box) > 300, '좁은 상자에도 글자가 그려져야 한다');
+  // 상자 바깥으로 새지 않아야 한다
+  assert.equal(inkIn(img, { x: 170, y: 600, w: 200, h: 40 }), 0, '글자가 상자 밖으로 넘쳤다');
+});
+
+test('도형·형광펜·화살표가 제자리에 그려진다', async () => {
+  const img = await renderWith([
+    { page: 1, type: 'highlight', x: 40, y: 700, w: 200, h: 18, z: 0, data: { color: '#ffe957', opacity: 0.5 } },
+    { page: 1, type: 'rect', x: 40, y: 600, w: 120, h: 60, z: 1, data: { stroke: '#d32f2f', lineWidth: 2 } },
+    { page: 1, type: 'arrow', x: 300, y: 600, w: 120, h: 60, z: 2, data: { stroke: '#1565c0', lineWidth: 2 } },
   ]);
-  submit(doc, kim);
-  act(reload(doc), lee, 'approve');
-  act(reload(doc), park, 'arbitrate', '전결');
 
-  const img = await renderPage(await buildFlattenedPdf(doc.id, { includeApprovalBox: true }));
-
-  // 결재란은 우측 상단 (A4 595×842 기준 대략 x>380, y>720)
-  const ink = inkIn(img, { x: 380, y: 720, w: 200, h: 110 }, A4_H);
-  assert.ok(ink > 400, `결재란이 비어 있다 (잉크 픽셀 ${ink})`);
+  assert.ok(inkIn(img, { x: 40, y: 700, w: 200, h: 18 }) > 10000, '형광펜이 칠해지지 않았다');
+  assert.ok(inkIn(img, { x: 38, y: 598, w: 124, h: 64 }) > 400, '사각형 테두리가 안 보인다');
+  assert.equal(inkIn(img, { x: 70, y: 620, w: 60, h: 20 }), 0, '사각형 안은 비어 있어야 한다');
+  assert.ok(inkIn(img, { x: 295, y: 595, w: 140, h: 75 }) > 300, '화살표가 안 보인다');
 });
 
-test('최종본 파일 크기가 합리적이다 — 폰트를 통째로 넣고 있지 않다', async () => {
-  const kim = makeUser('김기안');
-  const lee = makeUser('이팀장', '팀장');
-  const doc = await makeDoc(kim);
-  addAnnotation(doc, kim, { data: { text: '간단한 결재 요청입니다.', size: 12 } });
+test('원본 글자 덮어쓰기 — 배경으로 덮고 새 글자를 얹는다', async () => {
+  const box = { x: 40, y: 600, w: 200, h: 22 };
+  const img = await renderWith([
+    { page: 1, type: 'textedit', ...box, z: 0,
+      data: { text: '2026년 8월 19일', size: 14, color: '#000000', bg: '#ffffff' } },
+  ]);
+  assert.ok(inkIn(img, box) > 300, '새 글자가 그려지지 않았다');
+});
 
-  setLine(doc, kim, [{ approverId: lee.id, stepNo: 1, kind: 'approve' }]);
-  submit(doc, kim);
+test('띄어쓰기 폭이 정상이다 — 예상한 자리에 그려진다', async () => {
+  // 한때 한글 사이의 공백이 GSUB 로 다른 글리프로 바뀌어, pdf-lib 이 그 폭을 못 넣고
+  // 기본폭 1em 이 적용되는 바람에 띄어쓰기가 한 글자만큼 벌어진 적이 있다.
+  // 글자 추출로는 멀쩡해 보여서 픽셀로만 잡히는 종류의 버그다.
+  const doc = await PDFDocument.create();
+  doc.registerFontkit(fontkit);
+  const font = await doc.embedFont(await subsetFont(fullFont, ' 가나다'), { subset: false });
 
-  const bytes = await buildFlattenedPdf(doc.id, {});
-  const kb = bytes.length / 1024;
-  // 서브셋이 동작하면 수십 KB. 실패해 전체 폰트(5.3MB)가 들어가면 여기서 걸린다.
-  assert.ok(kb < 900, `최종본이 너무 크다 (${kb.toFixed(0)}KB) — 폰트 서브셋이 동작하지 않는 것 같다.`);
+  const size = 40;
+  const withSpace = font.widthOfTextAtSize('가 가', size);
+  const noSpace = font.widthOfTextAtSize('가가', size);
+  const spaceWidth = withSpace - noSpace;
+  assert.ok(spaceWidth > 0 && spaceWidth < size * 0.5,
+    `공백 폭이 이상하다: ${spaceWidth.toFixed(1)}pt (글자 크기 ${size}pt)`);
+
+  // 실제로 그려 봤을 때도 예상 폭 안에 들어와야 한다
+  const box = { x: 40, y: 600, w: 400, h: 60 };
+  const img = await renderWith([textAnnot({ ...box, data: { text: '가 가', size, padding: 0 } })]);
+
+  let minX = Infinity, maxX = -Infinity;
+  for (let py = 0; py < img.canvas.height; py++) {
+    for (let px = 0; px < img.canvas.width; px++) {
+      const i = (py * img.canvas.width + px) * 4;
+      if (img.data[i] < 200) { minX = Math.min(minX, px); maxX = Math.max(maxX, px); }
+    }
+  }
+  const renderedWidth = (maxX - minX) / SCALE;
+  assert.ok(renderedWidth <= withSpace + 2,
+    `그려진 폭(${renderedWidth.toFixed(1)}pt)이 예상(${withSpace.toFixed(1)}pt)보다 넓다 — 공백이 벌어졌다`);
+});
+
+test('주석이 없으면 폰트를 넣지 않는다 — 빈 저장은 가벼워야 한다', async () => {
+  const { bytes } = await renderWith([]);
+  assert.ok(bytes.length < 3000, `주석 없는 PDF가 너무 크다 (${bytes.length}바이트)`);
 });

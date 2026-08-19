@@ -2,25 +2,23 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8">
-<title>dhpdf 전자결재</title>
+<title>dhpdf — PDF 편집기</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=5">
 <meta name="theme-color" content="#1e3a5f">
 <meta name="color-scheme" content="light dark">
-<meta name="description" content="PDF 뷰어·편집기와 사내 전자결재를 하나로">
+<meta name="description" content="PDF를 열어 표시하고 고쳐 저장합니다. 파일은 이 컴퓨터를 떠나지 않습니다.">
 
-<!-- iOS 홈 화면 추가 시 앱처럼 뜨게 -->
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="전자결재">
+<meta name="apple-mobile-web-app-title" content="PDF 편집기">
 <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icons/icon-192.png" type="image/png">
 <link rel="stylesheet" href="/css/app.css">
 
-<!-- nonce 는 서버가 요청마다 새로 채워 넣는다 (CSP가 인라인 스크립트를 막기 때문) -->
-<script nonce="__CSP_NONCE__">
-  // pdf.js 6.x 는 Promise.withResolvers 를 쓴다 (Safari 17.4 미만에 없음).
-  // 구형 iPad에서도 뷰어가 뜨도록 최소한의 폴리필을 둔다.
+<script>
+  // pdf.js 6.x 는 Promise.withResolvers 를 쓴다 (Safari 17.4 미만에는 없다).
+  // 구형 iPad에서도 열리도록 최소한의 폴리필을 둔다.
   if (typeof Promise.withResolvers !== 'function') {
     Promise.withResolvers = function () {
       let resolve, reject;
@@ -30,67 +28,78 @@
   }
 </script>
 
-<script type="importmap" nonce="__CSP_NONCE__">
+<script type="importmap">
 {
   "imports": {
     "pdf-lib": "/vendor/pdf-lib.esm.js",
-    "pdfjs": "/vendor/pdfjs/pdf.mjs",
-    "shared/": "/shared/"
+    "pdfjs": "/vendor/pdfjs/pdf.mjs"
   }
 }
 </script>
+
+<!-- fontkit 은 UMD 빌드만 단독으로 쓸 수 있어 전역으로 먼저 읽어들인다 (scripts/vendor.js 주석 참고).
+     모듈 스크립트는 항상 이보다 늦게 실행되므로 window.fontkit 은 준비되어 있다. -->
+<script src="/vendor/fontkit.umd.js"></script>
 </head>
 <body>
 
-<div id="app" class="app" hidden>
-  <header class="topbar">
-    <button class="topbar__menu icon-btn" data-act="toggle-nav" aria-label="메뉴">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
-    </button>
-    <a class="brand" href="#/inbox">
-      <span class="brand__mark">결</span>
-      <span class="brand__text">dhpdf 전자결재</span>
-    </a>
-    <form class="topbar__search" data-act="search">
-      <input type="search" name="q" placeholder="문서번호 · 제목 검색" autocomplete="off">
-    </form>
-    <div class="topbar__right">
-      <button class="icon-btn" data-act="refresh" title="새로고침" aria-label="새로고침">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6"/></svg>
-      </button>
-      <div class="usermenu">
-        <button class="usermenu__btn" data-act="usermenu"><span data-bind="user-name"></span> ▾</button>
-        <div class="usermenu__pop" hidden>
-          <a href="#/mypage">내 정보 · 서명/도장</a>
-          <a href="#/verify">문서 위변조 검증</a>
-          <button data-act="logout">로그아웃</button>
-        </div>
-      </div>
-    </div>
+<div class="app">
+  <!-- 파일 막대 -->
+  <header class="filebar">
+    <span class="filebar__brand" title="dhpdf PDF 편집기">결</span>
+
+    <button class="btn btn--sm" data-act="open">📂 열기</button>
+
+    <span data-editor-only hidden class="filebar__group">
+      <button class="btn btn--sm btn--primary" data-act="save" title="Ctrl+S">💾 저장</button>
+      <button class="btn btn--sm" data-act="save-as" title="Ctrl+Shift+S">다른 이름으로</button>
+    </span>
+
+    <span class="filebar__name">
+      <b data-filename></b>
+      <i data-dirty hidden title="저장하지 않은 변경이 있습니다">●</i>
+    </span>
+
+    <span data-editor-only hidden class="filebar__group">
+      <button class="icon-btn" data-act="undo" title="실행 취소 (Ctrl+Z)" disabled>↶</button>
+      <button class="icon-btn" data-act="redo" title="다시 실행 (Ctrl+Y)" disabled>↷</button>
+    </span>
+
+    <span class="filebar__spacer"></span>
+
+    <span data-editor-only hidden class="filebar__group">
+      <button class="btn btn--sm" data-act="pages">📄 페이지</button>
+      <button class="btn btn--sm" data-act="find" title="Ctrl+F">🔍 찾기</button>
+      <button class="btn btn--sm" data-act="print" title="Ctrl+P">🖨 인쇄</button>
+      <button class="btn btn--sm" data-act="info">ℹ 정보</button>
+      <button class="btn btn--sm" data-act="close">닫기</button>
+    </span>
+    <button class="btn btn--sm" data-act="stamps" title="내 서명·도장 등록">✒ 서명·도장</button>
   </header>
 
-  <nav class="nav" data-nav>
-    <a href="#/inbox"     data-route="inbox"><i>📥</i><span>받은 결재</span><b class="badge" data-badge="inbox"></b></a>
-    <a href="#/upcoming"  data-route="upcoming"><i>⏳</i><span>결재 예정</span></a>
-    <a href="#/drafted"   data-route="drafted"><i>📤</i><span>올린 결재</span><b class="badge" data-badge="drafted"></b></a>
-    <a href="#/referred"  data-route="referred"><i>👀</i><span>참조 문서</span><b class="badge" data-badge="referred"></b></a>
-    <a href="#/done"      data-route="done"><i>✅</i><span>완료 문서</span></a>
-    <hr>
-    <a href="#/draft/new" data-route="draft" class="nav__cta"><i>✏️</i><span>새 기안</span></a>
-    <hr>
-    <a href="#/org"    data-route="org"><i>🏢</i><span>조직도</span></a>
-    <a href="#/mypage" data-route="mypage"><i>🖋️</i><span>서명 · 도장</span></a>
-    <a href="#/admin"  data-route="admin" data-admin-only hidden><i>⚙️</i><span>관리자</span></a>
-  </nav>
+  <!-- 도구 막대 (문서를 열면 채워진다) -->
+  <div data-toolbar-slot></div>
 
-  <main class="main" data-view></main>
+  <!-- 본문 -->
+  <div class="stagewrap" data-stage-wrap></div>
+
+  <!-- 상태 막대 -->
+  <footer class="statusbar" data-editor-only hidden>
+    <button class="icon-btn" data-act="toggle-thumbs" title="쪽 미리보기 켜기/끄기">▤</button>
+    <span data-pageinfo></span>
+    <span class="statusbar__sep"></span>
+    <button class="icon-btn" data-act="zoom-out" title="축소 (Ctrl+-)">－</button>
+    <span data-zoom>100%</span>
+    <button class="icon-btn" data-act="zoom-in" title="확대 (Ctrl++)">＋</button>
+    <button class="btn btn--sm" data-act="fit-width" title="너비 맞춤 (Ctrl+0)">↔ 너비</button>
+    <button class="btn btn--sm" data-act="fit-page" title="한 쪽 전체 보기">⊡ 전체</button>
+    <button class="btn btn--sm" data-act="rotate-view" title="화면만 돌려 봅니다 (원본은 그대로)">⟳ 보기 회전</button>
+    <span class="filebar__spacer"></span>
+    <span class="statusbar__msg" data-status-msg></span>
+  </footer>
 </div>
 
-<div id="boot" class="boot">
-  <div class="boot__spinner"></div>
-  <p>불러오는 중…</p>
-</div>
-
+<div id="boot" class="boot"><div class="boot__spinner"></div></div>
 <div class="toasts" data-toasts></div>
 <dialog class="modal" data-modal></dialog>
 

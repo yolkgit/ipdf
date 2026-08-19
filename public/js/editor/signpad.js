@@ -5,6 +5,30 @@
  */
 import { trimCanvas } from '../ui.js';
 
+// ─────────────────────────────  내 서명 / 도장 보관  ─────────────────────────────
+//
+// 이 PC의 브라우저에만 저장한다. 서버로 올라가지 않는다.
+
+const KEY = { sign: 'dhpdf.sign', stamp: 'dhpdf.stamp' };
+
+/** @param kind 'sign' | 'stamp' */
+export function getMyStamp(kind) {
+  try {
+    return localStorage.getItem(KEY[kind]) || null;
+  } catch {
+    return null; // 시크릿 모드 등에서 접근이 막힌 경우
+  }
+}
+
+export function setMyStamp(kind, dataUrl) {
+  try {
+    dataUrl ? localStorage.setItem(KEY[kind], dataUrl) : localStorage.removeItem(KEY[kind]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export class SignPad {
   constructor(canvas, { color = '#0d1a99', width = 2.4, background = null } = {}) {
     this.canvas = canvas;

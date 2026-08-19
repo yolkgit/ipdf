@@ -10,7 +10,7 @@
  *   - 원본 폰트를 재현하지 못한다. 최종본은 Noto Sans KR 로 그려진다.
  *   - 스캔(이미지) PDF는 글자 정보가 없어 손댈 수 없다.
  */
-import { ANNOT } from '../../shared/constants.mjs';
+import { ANNOT } from '../constants.js';
 import { $, html, modal, toast } from '../ui.js';
 
 export class TextEditMode {

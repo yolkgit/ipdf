@@ -1,197 +1,611 @@
-/** 앱 진입점 — 세션 확인, 해시 라우팅, 상단바/내비 연결. */
-import { api } from './api.js';
-import { $, $$, toast, toastError } from './ui.js';
-import { loadSession, onChange, refreshStats, setUser, store } from './store.js';
+/**
+ * dhpdf — PDF 뷰어·편집기.
+ *
+ * 앱 전체가 브라우저 안에서 돈다. 연 PDF는 어디로도 전송되지 않는다.
+ */
+import { $, $$, confirmDialog, emptyState, fmtSize, html, modal, raw, toast, toastError } from './ui.js';
+import * as files from './files.js';
+import { History } from './history.js';
+import { warmUp } from './fontsubset.js';
+import { PdfViewer } from './viewer/pdfviewer.js';
+import { AnnotationEditor } from './editor/overlay.js';
+import { toolbarHtml, wireToolbar } from './editor/tools.js';
+import { TextEditMode } from './editor/textedit.js';
+import { buildPdf, readDocumentInfo } from './editor/export.js';
+import { collectValues, fieldsHtml, fillFields, readFields } from './editor/forms.js';
+import { deletePages, extractPages, mergePdf, movePage, pdfFromImages, rotatePages } from './editor/pages.js';
+import { openStampSettings } from './stamps.js';
 
-import { renderLogin } from './pages/login.js';
-import { renderDocList } from './pages/inbox.js';
-import { renderDocView } from './pages/docview.js';
-import { renderDraft } from './pages/draft.js';
-import { renderOrg } from './pages/org.js';
-import { renderAdmin } from './pages/admin.js';
-import { renderMypage } from './pages/mypage.js';
-import { renderVerify } from './pages/verify.js';
-
-const BOXES = {
-  inbox: { title: '받은 결재', desc: '지금 내가 처리해야 할 문서입니다.' },
-  upcoming: { title: '결재 예정', desc: '앞 순번이 끝나면 내 차례가 오는 문서입니다.' },
-  drafted: { title: '올린 결재', desc: '내가 기안한 문서입니다.' },
-  referred: { title: '참조 문서', desc: '참조자로 지정되어 열람할 수 있는 문서입니다.' },
-  done: { title: '완료 문서', desc: '결재가 끝나거나 반려된 문서입니다.' },
-  all: { title: '전체 문서', desc: '' },
+/** 지금 편집 중인 문서 */
+const doc = {
+  bytes: null, // 원본 PDF (표시는 아직 굽지 않은 상태)
+  handle: null, // File System Access 핸들 (있으면 덮어쓰기 가능)
+  name: '',
+  size: 0,
+  savedDepth: 0, // 마지막 저장 시점의 실행취소 깊이 — 변경 여부 판단에 쓴다
 };
 
-/** 로그인 없이도 볼 수 있는 화면 */
-const PUBLIC_ROUTES = new Set(['verify']);
+let viewer = null;
+let editor = null;
+let textEdit = null;
+let toolbar = null;
+let history = null;
 
-let currentAbort = null;
-
-async function route() {
-  const hash = location.hash.replace(/^#\/?/, '') || 'inbox';
-  const [name, ...rest] = hash.split('/');
-  const view = $('[data-view]');
-
-  // 이전 화면이 아직 로딩 중이면 취소한다
-  currentAbort?.abort();
-  currentAbort = new AbortController();
-  const { signal } = currentAbort;
-
-  if (!store.user && !PUBLIC_ROUTES.has(name)) {
-    return showLogin();
-  }
-
-  $$('[data-route]').forEach((a) => a.classList.toggle('is-active', a.dataset.route === name));
-  $('[data-nav]')?.classList.remove('is-open');
-  view.scrollTop = 0;
-
-  try {
-    if (BOXES[name]) {
-      await renderDocList(view, { box: name, ...BOXES[name], signal });
-    } else if (name === 'doc' && rest[0]) {
-      await renderDocView(view, { id: Number(rest[0]), signal });
-    } else if (name === 'draft') {
-      await renderDraft(view, { id: rest[0] === 'new' ? null : Number(rest[0]), signal });
-    } else if (name === 'org') {
-      await renderOrg(view, { signal });
-    } else if (name === 'admin') {
-      await renderAdmin(view, { signal });
-    } else if (name === 'mypage') {
-      await renderMypage(view, { signal });
-    } else if (name === 'verify') {
-      await renderVerify(view, { signal });
-    } else {
-      location.hash = '#/inbox';
-      return;
-    }
-  } catch (e) {
-    if (e.name === 'AbortError') return;
-    if (e.status === 401) return showLogin();
-    view.innerHTML = `<div class="page"><div class="empty">
-        <div class="empty__icon">⚠️</div>
-        <p style="font-weight:600">화면을 불러오지 못했습니다.</p>
-        <p>${e.message ?? ''}</p>
-        <p><button class="btn" onclick="location.reload()">새로고침</button></p>
-      </div></div>`;
-    console.error(e);
-  }
-
-  refreshStats();
-}
-
-function showLogin() {
-  $('#app').hidden = true;
-  renderLogin(document.body, async (user) => {
-    setUser(user);
-    $('#app').hidden = false;
-    await refreshStats();
-    // 로그인 전에 보려던 화면이 있으면 그리로, 없으면 결재함으로
-    if (!location.hash || location.hash === '#/login') location.hash = '#/inbox';
-    else route();
-  });
-}
-
-// ─────────────────────────────  상단바 / 내비  ─────────────────────────────
-
-function wireChrome() {
-  document.addEventListener('click', async (e) => {
-    const act = e.target.closest('[data-act]')?.dataset.act;
-
-    if (act === 'toggle-nav') $('[data-nav]').classList.toggle('is-open');
-
-    if (act === 'refresh') {
-      route();
-      toast('새로고침했습니다.');
-    }
-
-    if (act === 'usermenu') {
-      const pop = $('.usermenu__pop');
-      pop.hidden = !pop.hidden;
-      e.stopPropagation();
-      return;
-    }
-
-    if (act === 'logout') {
-      try {
-        await api.post('/api/auth/logout');
-      } catch { /* 이미 만료됐어도 화면은 로그인으로 보낸다 */ }
-      setUser(null);
-      location.hash = '#/inbox';
-      showLogin();
-    }
-
-    // 바깥을 누르면 사용자 메뉴를 닫는다
-    if (!e.target.closest('.usermenu')) $('.usermenu__pop').hidden = true;
-    if (!e.target.closest('.nav') && !e.target.closest('[data-act="toggle-nav"]')) {
-      $('[data-nav]')?.classList.remove('is-open');
-    }
-  });
-
-  $('[data-act="search"]').addEventListener('submit', (e) => {
-    e.preventDefault();
-    const q = new FormData(e.target).get('q')?.trim();
-    location.hash = q ? `#/all?q=${encodeURIComponent(q)}` : '#/inbox';
-  });
-}
-
-/** 상태가 바뀔 때마다 이름과 뱃지를 다시 칠한다 */
-onChange((s) => {
-  const nameEl = $('[data-bind="user-name"]');
-  if (nameEl && s.user) {
-    nameEl.textContent = s.user.rank_title ? `${s.user.name} ${s.user.rank_title}` : s.user.name;
-  }
-  $$('[data-admin-only]').forEach((n) => { n.hidden = s.user?.role !== 'admin'; });
-
-  for (const [key, count] of Object.entries(s.stats ?? {})) {
-    const badge = $(`[data-badge="${key}"]`);
-    if (!badge) continue;
-    badge.textContent = count > 99 ? '99+' : count;
-    badge.classList.toggle('is-on', count > 0);
-  }
-
-  // 홈 화면 아이콘 뱃지 (지원 브라우저에서만)
-  const unread = s.stats?.inbox ?? 0;
-  if (navigator.setAppBadge) {
-    unread > 0 ? navigator.setAppBadge(unread).catch(() => {}) : navigator.clearAppBadge?.().catch(() => {});
-  }
-});
-
-// ─────────────────────────────  기동  ─────────────────────────────
+// ─────────────────────────────  시작  ─────────────────────────────
 
 async function boot() {
+  $('#boot')?.remove();
   wireChrome();
-  window.addEventListener('hashchange', route);
-
-  try {
-    await loadSession();
-  } catch (e) {
-    console.warn('세션 확인 실패', e);
-  }
-
-  $('#boot').remove();
-
-  if (store.user) {
-    $('#app').hidden = false;
-    await refreshStats();
-    await route();
-  } else if (location.hash.startsWith('#/verify')) {
-    $('#app').hidden = false;
-    await route();
-  } else {
-    showLogin();
-  }
-
-  // 결재 대기 건수는 주기적으로 갱신 (탭이 보일 때만)
-  setInterval(() => { if (!document.hidden && store.user) refreshStats(); }, 60_000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshStats(); });
+  wireShortcuts();
+  await showWelcome();
+  warmUp(); // 한글 폰트를 미리 받아둔다 (저장할 때 기다리지 않도록)
 
   if ('serviceWorker' in navigator && location.protocol === 'https:') {
     navigator.serviceWorker.register('/sw.js').catch(() => {});
   }
 }
 
+// ─────────────────────────────  시작 화면  ─────────────────────────────
+
+async function showWelcome() {
+  const recent = await files.recentFiles();
+
+  $('[data-stage-wrap]').innerHTML = html`
+    <div class="welcome">
+      <div class="welcome__mark">결</div>
+      <h1>PDF 편집기</h1>
+      <p class="welcome__sub">PDF를 열어 표시하고, 고치고, 저장합니다.<br>
+        파일은 이 컴퓨터를 떠나지 않습니다.</p>
+
+      <div class="welcome__actions">
+        <button class="btn btn--primary btn--lg" data-act="open">📂 PDF 열기</button>
+        <button class="btn btn--lg" data-act="new-from-images">🖼 사진으로 PDF 만들기</button>
+      </div>
+
+      ${files.canOverwrite ? '' : raw(html`<p class="welcome__note">
+        이 브라우저는 파일 덮어쓰기를 지원하지 않아 <b>저장할 때 새 파일로 내려받습니다</b>.
+        Windows에서는 Edge나 Chrome을 쓰면 원본에 바로 저장됩니다.</p>`)}
+
+      ${recent.length ? raw(html`
+        <div class="welcome__recent">
+          <h2>최근 파일</h2>
+          ${raw(recent.map((r) => html`
+            <button class="recent" data-recent="${r.key}">
+              <span class="recent__name">${r.name}</span>
+              <span class="recent__meta">${fmtSize(r.size)}</span>
+              <span class="recent__x" data-forget="${r.key}" title="목록에서 지우기">✕</span>
+            </button>`).join(''))}
+        </div>`) : ''}
+
+      <div class="welcome__drop" data-drop>여기로 PDF를 끌어다 놓아도 됩니다</div>
+    </div>`;
+
+  const stage = $('.welcome', $('[data-stage-wrap]'));
+  stage.addEventListener('click', async (e) => {
+    const forget = e.target.closest('[data-forget]')?.dataset.forget;
+    if (forget) {
+      e.stopPropagation();
+      await files.forgetFile(forget);
+      return showWelcome();
+    }
+    const key = e.target.closest('[data-recent]')?.dataset.recent;
+    if (key) {
+      const item = (await files.recentFiles()).find((r) => r.key === key);
+      if (!item) return;
+      try {
+        const opened = await files.reopenRecent(item);
+        if (!opened) return toast('파일에 접근할 권한을 얻지 못했습니다.', 'err');
+        await loadDocument(opened);
+      } catch (err) {
+        toastError(err);
+        showWelcome();
+      }
+    }
+  });
+}
+
+// ─────────────────────────────  문서 열기  ─────────────────────────────
+
+async function openFile() {
+  try {
+    const opened = await files.openPdf();
+    if (opened) await loadDocument(opened);
+  } catch (e) {
+    toastError(e);
+  }
+}
+
+async function loadDocument({ handle, file, bytes }) {
+  if (!(await confirmDiscard())) return;
+
+  // 확장자만 믿지 않는다. %PDF- 는 파일 앞부분에 있어야 한다.
+  const head = new TextDecoder('latin1').decode(bytes.subarray(0, 1024));
+  if (!head.includes('%PDF-')) {
+    toast(`${file.name} 은(는) PDF 파일이 아닙니다.`, 'err');
+    return;
+  }
+
+  doc.bytes = bytes;
+  doc.handle = handle;
+  doc.name = file.name;
+  doc.size = file.size;
+  doc.savedDepth = 0;
+
+  await mountEditor();
+  await files.rememberFile({ handle, name: file.name, size: file.size });
+  toast(`${file.name} 열었습니다.`);
+}
+
+async function mountEditor() {
+  viewer?.destroy();
+  editor?.destroy();
+
+  $('[data-stage-wrap]').innerHTML = `
+    <div class="docarea">
+      <aside class="thumbs" data-thumbs></aside>
+      <div class="stage" data-stage></div>
+    </div>`;
+  $('[data-toolbar-slot]').innerHTML = toolbarHtml();
+  $('[data-editor-only]').hidden = false;
+
+  const stage = $('[data-stage]');
+  viewer = new PdfViewer(stage, {
+    thumbs: $('[data-thumbs]'),
+    onPageChange: updateStatus,
+    onScaleChange: updateStatus,
+    onRendered: () => editor?.renderAll(),
+  });
+
+  // pdf.js 는 넘긴 버퍼를 가져가 버리므로 복사본을 준다
+  await viewer.load(doc.bytes.slice());
+
+  editor = new AnnotationEditor(viewer, { onChange: () => onEdit() });
+  editor.onError = (m) => toast(m, 'err');
+  editor.onNeedStamp = async (kind) => {
+    const saved = await openStampSettings(kind);
+    if (saved) toast(`${kind === 'sign' ? '서명' : '도장'}을 저장했습니다. 다시 눌러 찍어 주세요.`, 'ok');
+  };
+
+  textEdit = new TextEditMode(viewer, editor);
+  history = new History(() => editor.items, (state) => {
+    editor.setAnnotations(state);
+  });
+  history.onChange = updateStatus;
+
+  toolbar = wireToolbar(document, editor, viewer, {
+    textedit: toggleTextEdit,
+    formfill: openFormFill,
+    'clear-page': () => {
+      const n = editor.clearPage(viewer.currentPage);
+      toast(n ? `${viewer.currentPage}쪽에서 ${n}개를 지웠습니다.` : '지울 표시가 없습니다.');
+    },
+  });
+
+  // 창 크기가 바뀌면 '너비 맞춤'을 다시 계산한다
+  const ro = new ResizeObserver(debounce(() => {
+    if (typeof viewer.zoomMode === 'string') viewer.layout().then(() => editor.renderAll());
+  }, 200));
+  ro.observe(stage);
+
+  updateStatus();
+}
+
+/** 편집이 일어날 때마다 — 실행취소에 기록하고 상태를 갱신한다 */
+function onEdit() {
+  history?.commit();
+  updateStatus();
+}
+
+// ─────────────────────────────  저장  ─────────────────────────────
+
+const isDirty = () => !!doc.bytes && history && history.depth !== doc.savedDepth;
+
+async function save({ asNew = false } = {}) {
+  if (!doc.bytes) return;
+
+  const overwriting = !asNew && doc.handle;
+  if (overwriting && editor.count > 0 && !save._warned) {
+    const ok = await confirmDialog(
+      `표시 ${editor.count}개를 PDF에 실제로 그려 넣어 원본 파일에 덮어씁니다.\n` +
+      `저장한 뒤에는 이 표시들을 다시 편집할 수 없습니다.\n\n계속할까요?`,
+      { okText: '덮어쓰기', danger: true, title: '원본에 저장' },
+    );
+    if (!ok) return;
+    save._warned = true; // 같은 문서에서는 한 번만 묻는다
+  }
+
+  const status = $('[data-status-msg]');
+  const setStep = (s) => { status.textContent = s; };
+  setStep('저장 준비 중…');
+
+  try {
+    const bytes = await buildPdf(doc.bytes, editor.toPayload(), { onProgress: setStep });
+
+    if (overwriting) {
+      const done = await files.saveToHandle(doc.handle, bytes);
+      if (!done) return toast('저장 권한을 얻지 못했습니다.', 'err');
+    } else {
+      const handle = await files.saveAs(bytes, suggestedName());
+      if (handle) {
+        doc.handle = handle;
+        doc.name = handle.name;
+        await files.rememberFile({ handle, name: handle.name, size: bytes.length });
+      } else if (files.canOverwrite) {
+        return; // 사용자가 취소
+      }
+    }
+
+    // 저장한 결과가 곧 새 원본이 된다 — 표시는 이미 구워졌으므로 비운다
+    doc.bytes = bytes;
+    doc.size = bytes.length;
+    editor.setAnnotations([]);
+    history.reset();
+    doc.savedDepth = 0;
+    save._warned = false;
+
+    await viewer.load(bytes.slice());
+    editor.renderAll();
+
+    toast('저장했습니다.', 'ok');
+  } catch (e) {
+    toastError(e);
+  } finally {
+    updateStatus();
+  }
+}
+
+function suggestedName() {
+  const base = doc.name.replace(/\.pdf$/i, '');
+  return doc.handle ? doc.name : `${base}_수정.pdf`;
+}
+
+/** 저장하지 않은 편집이 있으면 물어본다 */
+async function confirmDiscard() {
+  if (!isDirty()) return true;
+  return confirmDialog(
+    `저장하지 않은 표시 ${editor.count}개가 있습니다.\n버리고 계속할까요?`,
+    { okText: '버리기', danger: true, title: '저장하지 않은 변경' },
+  );
+}
+
+// ─────────────────────────────  페이지 조작  ─────────────────────────────
+
+async function pageMenu() {
+  const total = viewer.pageCount;
+  const cur = viewer.currentPage;
+
+  const choice = await modal({
+    title: `페이지 — 현재 ${cur} / 전체 ${total}쪽`,
+    body: html`
+      <div class="actbar">
+        <div class="actbar__row">
+          <button class="btn" data-close="rot-left">↺ 왼쪽 회전</button>
+          <button class="btn" data-close="rot-right">↻ 오른쪽 회전</button>
+          <button class="btn" data-close="rot-all">전체 회전</button>
+        </div>
+        <button class="btn btn--block" data-close="move">${cur}쪽을 다른 위치로 옮기기</button>
+        <button class="btn btn--block" data-close="extract">${cur}쪽만 새 PDF로 뽑기</button>
+        <button class="btn btn--block btn--danger" data-close="del" ${raw(total <= 1 ? 'disabled' : '')}>
+          ${cur}쪽 삭제</button>
+        <hr>
+        <button class="btn btn--block" data-close="merge">다른 PDF 뒤에 붙이기</button>
+        <button class="btn btn--block" data-close="images">사진 · 스캔 이미지 추가</button>
+      </div>
+      <p class="hint" style="margin-top:12px">
+        회전 · 병합은 넣어 둔 표시가 그대로 따라갑니다.
+        페이지를 <b>삭제</b>하면 그 페이지의 표시만 함께 사라집니다.</p>`,
+    footer: '<button class="btn" data-close="cancel">닫기</button>',
+  });
+  if (!choice || choice === 'cancel') return;
+
+  try {
+    let result;
+    switch (choice) {
+      case 'rot-left': result = await rotatePages(doc.bytes, [cur], -90); break;
+      case 'rot-right': result = await rotatePages(doc.bytes, [cur], 90); break;
+      case 'rot-all':
+        result = await rotatePages(doc.bytes, Array.from({ length: total }, (_, i) => i + 1), 90);
+        break;
+
+      case 'del': {
+        if (!(await confirmDialog(`${cur}쪽을 삭제할까요? 이 페이지의 표시도 함께 사라집니다.`,
+          { okText: '삭제', danger: true }))) return;
+        result = await deletePages(doc.bytes, [cur]);
+        break;
+      }
+
+      case 'move': {
+        const to = Number(await promptNumber(`${cur}쪽을 몇 번째로 옮길까요? (1 ~ ${total})`, cur));
+        if (!to || to < 1 || to > total) return;
+        result = await movePage(doc.bytes, cur, to);
+        break;
+      }
+
+      case 'extract': {
+        const bytes = await extractPages(doc.bytes, [cur]);
+        await files.downloadBlob(new Blob([bytes], { type: 'application/pdf' }),
+          `${doc.name.replace(/\.pdf$/i, '')}_${cur}쪽.pdf`);
+        return toast('뽑아냈습니다.', 'ok');
+      }
+
+      case 'merge': {
+        const file = await files.pickFile('application/pdf');
+        if (!file) return;
+        result = await mergePdf(doc.bytes, new Uint8Array(await file.arrayBuffer()));
+        toast(`${result.added}쪽을 붙였습니다.`);
+        break;
+      }
+
+      case 'images': {
+        const picked = await files.pickFile('image/png,image/jpeg', true);
+        if (!picked?.length) return;
+        result = await mergePdf(doc.bytes, await pdfFromImages(picked));
+        break;
+      }
+      default: return;
+    }
+
+    await applyPdfChange(result);
+  } catch (e) {
+    toastError(e);
+  }
+}
+
+/** 페이지 구조가 바뀐 PDF를 반영하고 주석 페이지 번호를 옮긴다 */
+async function applyPdfChange({ bytes, pageMap }) {
+  doc.bytes = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  const dropped = editor.remapPages(pageMap);
+  await viewer.load(doc.bytes.slice());
+  editor.renderAll();
+  history.commit('페이지 변경');
+  updateStatus();
+  if (dropped) toast(`삭제된 페이지의 표시 ${dropped}개도 함께 지웠습니다.`);
+}
+
+// ─────────────────────────────  양식 · 글자 고치기  ─────────────────────────────
+
+async function openFormFill() {
+  const fields = await readFields(doc.bytes);
+  await modal({
+    title: '양식 입력',
+    width: 620,
+    body: html`<div data-form>${raw(fieldsHtml(fields))}</div>
+      ${fields.length ? raw('<p class="hint" style="margin-top:8px">저장하면 입력값이 PDF에 고정되어 이후에는 바뀌지 않습니다.</p>') : ''}`,
+    footer: fields.length
+      ? '<button class="btn" data-close="cancel">취소</button><button class="btn btn--primary" data-ok>적용</button>'
+      : '<button class="btn" data-close="cancel">닫기</button>',
+    onMount(body, close, dlg) {
+      $('[data-ok]', dlg)?.addEventListener('click', async (e) => {
+        e.preventDefault();
+        try {
+          const out = await fillFields(doc.bytes, collectValues($('[data-form]', body)), { flatten: true });
+          if (out.warning) toast('입력값은 넣었지만 고정에는 실패했습니다.', 'err');
+          close('ok');
+          await applyPdfChange({ bytes: out.bytes, pageMap: identity(viewer.pageCount) });
+          toast('양식을 채웠습니다.', 'ok');
+        } catch (err) {
+          toastError(err);
+        }
+      });
+    },
+  });
+}
+
+async function toggleTextEdit() {
+  const on = await textEdit.toggle();
+  $$('[data-act="textedit"]').forEach((b) => b.classList.toggle('is-active', on));
+}
+
+// ─────────────────────────────  화면 배선  ─────────────────────────────
+
+function wireChrome() {
+  document.addEventListener('click', async (e) => {
+    const act = e.target.closest('[data-act]')?.dataset.act;
+    if (!act) return;
+
+    try {
+      switch (act) {
+        case 'open': await openFile(); break;
+        case 'save': await save(); break;
+        case 'save-as': await save({ asNew: true }); break;
+        case 'close': if (await confirmDiscard()) { resetDoc(); await showWelcome(); } break;
+        case 'undo': history?.undo(); break;
+        case 'redo': history?.redo(); break;
+        case 'pages': await pageMenu(); break;
+        case 'stamps': await openStampSettings(); break;
+        case 'info': await showInfo(); break;
+        case 'print': window.print(); break;
+        case 'zoom-in': await viewer?.zoomBy(1.2).then(() => editor.renderAll()); break;
+        case 'zoom-out': await viewer?.zoomBy(1 / 1.2).then(() => editor.renderAll()); break;
+        case 'fit-width': await viewer?.setZoom('fit-width').then(() => editor.renderAll()); break;
+        case 'fit-page': await viewer?.setZoom('fit-page').then(() => editor.renderAll()); break;
+        case 'rotate-view': await viewer?.rotateView(90).then(() => editor.renderAll()); break;
+        case 'find': await findInDoc(); break;
+        case 'new-from-images': await newFromImages(); break;
+        case 'toggle-thumbs': $('.docarea')?.classList.toggle('is-thumbs-hidden'); break;
+        default: break;
+      }
+    } catch (err) {
+      toastError(err);
+    }
+  });
+
+  // 창 밖에서 PDF를 끌어다 놓기
+  document.addEventListener('dragover', (e) => {
+    if (e.dataTransfer?.types.includes('Files')) {
+      e.preventDefault();
+      $('[data-drop]')?.classList.add('is-over');
+    }
+  });
+  document.addEventListener('dragleave', () => $('[data-drop]')?.classList.remove('is-over'));
+  document.addEventListener('drop', async (e) => {
+    const file = [...(e.dataTransfer?.files ?? [])].find((f) => /\.pdf$/i.test(f.name));
+    if (!file) return;
+    e.preventDefault();
+    $('[data-drop]')?.classList.remove('is-over');
+    await loadDocument({ handle: null, file, bytes: new Uint8Array(await file.arrayBuffer()) });
+  });
+
+  window.addEventListener('beforeunload', (e) => {
+    if (!isDirty()) return;
+    e.preventDefault();
+    e.returnValue = ''; // 브라우저 기본 경고를 띄운다
+  });
+}
+
+function wireShortcuts() {
+  document.addEventListener('keydown', (e) => {
+    const mod = e.ctrlKey || e.metaKey;
+    if (!mod) return;
+    const key = e.key.toLowerCase();
+
+    const handlers = {
+      o: () => openFile(),
+      s: () => save({ asNew: e.shiftKey }),
+      z: () => (e.shiftKey ? history?.redo() : history?.undo()),
+      y: () => history?.redo(),
+      f: () => findInDoc(),
+      p: () => window.print(),
+      '=': () => viewer?.zoomBy(1.2).then(() => editor.renderAll()),
+      '+': () => viewer?.zoomBy(1.2).then(() => editor.renderAll()),
+      '-': () => viewer?.zoomBy(1 / 1.2).then(() => editor.renderAll()),
+      '0': () => viewer?.setZoom('fit-width').then(() => editor.renderAll()),
+    };
+
+    if (handlers[key]) {
+      e.preventDefault();
+      handlers[key]();
+    }
+  });
+}
+
+async function findInDoc() {
+  if (!viewer) return;
+  const term = await promptText('문서에서 찾을 낱말', { placeholder: '예: 계약' });
+  if (!term) return;
+
+  const hits = await viewer.search(term);
+  if (!hits.length) return toast(`‘${term}’ 을(를) 찾지 못했습니다.`, 'err');
+
+  await modal({
+    title: `‘${term}’ ${hits.length}건`,
+    body: html`<div class="findlist">${raw(hits.slice(0, 100).map((h) => html`
+      <button class="findlist__item" data-go="${h.page}">
+        <b>${h.page}쪽</b> <span>…${h.snippet}…</span>
+      </button>`).join(''))}</div>`,
+    onMount(body, close) {
+      body.addEventListener('click', (e) => {
+        const go = e.target.closest('[data-go]')?.dataset.go;
+        if (!go) return;
+        viewer.goToPage(Number(go));
+        close('go');
+      });
+    },
+  });
+}
+
+async function newFromImages() {
+  const picked = await files.pickFile('image/png,image/jpeg', true);
+  if (!picked?.length) return;
+  try {
+    const bytes = await pdfFromImages(picked);
+    await loadDocument({
+      handle: null,
+      file: { name: '새 문서.pdf', size: bytes.length },
+      bytes: new Uint8Array(bytes),
+    });
+    toast(`사진 ${picked.length}장으로 PDF를 만들었습니다. ‘다른 이름으로 저장’으로 보관하세요.`);
+  } catch (e) {
+    toastError(e);
+  }
+}
+
+async function showInfo() {
+  const info = await readDocumentInfo(doc.bytes);
+  await modal({
+    title: '문서 정보',
+    body: html`
+      <dl class="infolist">
+        <dt>파일</dt><dd>${doc.name}</dd>
+        <dt>크기</dt><dd>${fmtSize(doc.size)}</dd>
+        <dt>쪽수</dt><dd>${info.pageCount}쪽</dd>
+        <dt>제목</dt><dd>${info.title || '—'}</dd>
+        <dt>작성자</dt><dd>${info.author || '—'}</dd>
+        <dt>만든 프로그램</dt><dd>${info.producer || '—'}</dd>
+        <dt>만든 날짜</dt><dd>${info.creationDate || '—'}</dd>
+        <dt>수정한 날짜</dt><dd>${info.modificationDate || '—'}</dd>
+        <dt>넣은 표시</dt><dd>${editor?.count ?? 0}개 (저장하면 PDF에 그려집니다)</dd>
+      </dl>`,
+  });
+}
+
+// ─────────────────────────────  상태 표시  ─────────────────────────────
+
+function updateStatus() {
+  const open = !!doc.bytes;
+  $('[data-editor-only]').hidden = !open;
+
+  $('[data-filename]').textContent = open ? doc.name : '';
+  $('[data-dirty]').hidden = !isDirty();
+
+  $('[data-act="undo"]').disabled = !history?.canUndo;
+  $('[data-act="redo"]').disabled = !history?.canRedo;
+
+  if (!open || !viewer) {
+    $('[data-status-msg]').textContent = '';
+    return;
+  }
+
+  $('[data-pageinfo]').textContent = `${viewer.currentPage} / ${viewer.pageCount}쪽`;
+  $('[data-zoom]').textContent = `${Math.round(viewer.scale * 100)}%`;
+  $('[data-status-msg]').textContent = editor?.count
+    ? `표시 ${editor.count}개${isDirty() ? ' · 저장 안 됨' : ''}`
+    : (files.canOverwrite ? '' : '이 브라우저에서는 저장 시 새 파일로 내려받습니다');
+}
+
+function resetDoc() {
+  viewer?.destroy();
+  editor?.destroy();
+  viewer = editor = textEdit = history = null;
+  Object.assign(doc, { bytes: null, handle: null, name: '', size: 0, savedDepth: 0 });
+  $('[data-editor-only]').hidden = true;
+  $('[data-toolbar-slot]').innerHTML = '';
+}
+
+// ─────────────────────────────  작은 도우미  ─────────────────────────────
+
+const identity = (n) => Object.fromEntries(Array.from({ length: n }, (_, i) => [i + 1, i + 1]));
+
+function debounce(fn, ms) {
+  let t;
+  return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); };
+}
+
+async function promptText(label, { placeholder = '' } = {}) {
+  let value = null;
+  await modal({
+    title: label,
+    body: html`<input class="input" data-field placeholder="${placeholder}">`,
+    footer: '<button class="btn" data-close="cancel">취소</button><button class="btn btn--primary" data-ok>확인</button>',
+    onMount(body, close, dlg) {
+      const f = $('[data-field]', body);
+      f.focus();
+      const go = () => { value = f.value.trim(); close('ok'); };
+      f.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
+      $('[data-ok]', dlg).addEventListener('click', (e) => { e.preventDefault(); go(); });
+    },
+  });
+  return value;
+}
+
+const promptNumber = async (label, initial) => {
+  const v = await promptText(label, { placeholder: String(initial) });
+  return v === null ? null : Number(v);
+};
+
 window.addEventListener('unhandledrejection', (e) => {
   if (e.reason?.name === 'AbortError') return e.preventDefault();
-  console.error('처리되지 않은 오류', e.reason);
+  console.error(e.reason);
   toastError(e.reason);
 });
 

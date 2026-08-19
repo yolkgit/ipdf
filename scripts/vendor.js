@@ -1,37 +1,40 @@
-// node_modules의 브라우저용 자산을 public/vendor 로 복사한다.
+// node_modules 의 브라우저용 자산을 public/vendor 로 복사한다.
 // 번들러를 쓰지 않으므로(빌드 단계 없음) 이 스크립트가 그 역할을 대신한다.
-// public/vendor 는 .gitignore 대상 — 설치 후 `npm run vendor` 한 번 실행.
 import { cp, mkdir, rm } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
-const root = path.dirname(fileURLToPath(new URL('.', import.meta.url)));
+const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const nm = path.join(root, 'node_modules');
 const vendor = path.join(root, 'public', 'vendor');
 
 const COPIES = [
-  // pdf.js 본체 + 워커 (min 빌드 사용)
+  // 화면에 PDF를 그리는 쪽
   ['pdfjs-dist/build/pdf.min.mjs', 'pdfjs/pdf.mjs'],
   ['pdfjs-dist/build/pdf.worker.min.mjs', 'pdfjs/pdf.worker.mjs'],
-  // CJK PDF 렌더에 필수 — 없으면 한자/일부 한글 PDF가 깨진다
-  ['pdfjs-dist/cmaps', 'pdfjs/cmaps'],
+  ['pdfjs-dist/cmaps', 'pdfjs/cmaps'], // 한자/CJK PDF 렌더에 필수
   ['pdfjs-dist/standard_fonts', 'pdfjs/standard_fonts'],
-  // v6부터 JPEG2000/JBIG2/색보정을 WASM으로 처리
-  ['pdfjs-dist/wasm', 'pdfjs/wasm'],
-  ['pdfjs-dist/iccs', 'pdfjs/iccs'],
-  // 페이지 조작(회전/삭제/병합)을 브라우저에서 수행하기 위해 필요.
-  // 텍스트/폰트 렌더링은 서버가 담당하므로 브라우저에 폰트는 넣지 않는다.
+  ['pdfjs-dist/wasm', 'pdfjs/wasm'], // JPEG2000·JBIG2 디코딩
+  ['pdfjs-dist/iccs', 'pdfjs/iccs'], // 색 보정
+
+  // PDF를 다시 써내는 쪽
   ['pdf-lib/dist/pdf-lib.esm.min.js', 'pdf-lib.esm.js'],
+  // 한글 폰트 임베드에 필요. ESM 빌드는 pako 를 외부 의존으로 남겨 두는데 pako 1.x 에는
+  // ESM 빌드가 없어 번들러 없이는 못 쓴다. UMD 빌드는 pako 를 품고 있어 그대로 쓸 수 있다.
+  ['@pdf-lib/fontkit/dist/fontkit.umd.min.js', 'fontkit.umd.js'],
+
+  // 한글 폰트를 쓴 글자만 잘라내는 서브셋터.
+  // pdf-lib 자체 서브셋(subset:true)은 CJK 글리프를 깨뜨려서 못 쓴다.
+  ['harfbuzzjs/hb-subset.wasm', 'hb-subset.wasm'],
 ];
 
 await rm(vendor, { recursive: true, force: true });
 await mkdir(vendor, { recursive: true });
 
 for (const [from, to] of COPIES) {
-  const src = path.join(nm, from);
   const dst = path.join(vendor, to);
   await mkdir(path.dirname(dst), { recursive: true });
-  await cp(src, dst, { recursive: true });
+  await cp(path.join(nm, from), dst, { recursive: true });
   console.log(`  ${to}`);
 }
 

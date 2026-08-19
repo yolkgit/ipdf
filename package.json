@@ -1,25 +1,21 @@
 {
   "name": "dhpdf",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
-  "description": "다목적 PDF 뷰어·편집기 + 전자결재 시스템",
+  "description": "PDF 뷰어·편집기 — 내 PC의 PDF를 열어 표시하고 고쳐 저장합니다",
   "scripts": {
-    "start": "node server/index.js",
-    "dev": "node --watch server/index.js",
-    "seed": "node server/seed.js",
+    "start": "node server.js",
     "vendor": "node scripts/vendor.js",
+    "icons": "node scripts/make-icons.mjs",
+    "postinstall": "node scripts/vendor.js",
     "test": "node --test \"test/**/*.test.mjs\""
   },
-  "dependencies": {
-    "@pdf-lib/fontkit": "^1.1.1",
-    "better-sqlite3": "^12.10.0",
-    "express": "^5.2.1",
-    "pdf-lib": "^1.17.1",
-    "pdfjs-dist": "^6.2.108",
-    "subset-font": "^2.5.0"
-  },
   "devDependencies": {
-    "@napi-rs/canvas": "^1.0.7"
+    "@napi-rs/canvas": "^1.0.7",
+    "@pdf-lib/fontkit": "^1.1.1",
+    "harfbuzzjs": "^0.10.3",
+    "pdf-lib": "^1.17.1",
+    "pdfjs-dist": "^6.2.108"
   }
 }

@@ -1,27 +1,24 @@
 /**
  * 주석 오버레이 — PDF 위에 얹는 편집 레이어.
  *
- * 원본 PDF는 절대 건드리지 않는다. 여기서 만든 것은 좌표 JSON으로만 저장되고,
- * 실제로 PDF에 구워지는 것은 결재가 끝난 뒤 서버가 한다.
- * 그래서 반려 후 되돌리기도 되고, 클라이언트가 만든 PDF를 믿을 필요도 없다.
+ * 편집하는 동안 원본 PDF는 건드리지 않는다. 표시는 좌표 JSON으로만 들고 있다가
+ * 저장할 때 한 번에 굽는다(editor/export.js). 그래서 실행 취소가 자유롭고,
+ * 저장하기 전까지는 원본이 그대로 남는다.
  */
-import { ANNOT } from '../../shared/constants.mjs';
-import { esc } from '../ui.js';
+import { ANNOT, MAX_IMAGE_BYTES } from '../constants.js';
+import { getMyStamp } from './signpad.js';
+import { pickFile } from '../files.js';
 
 const HANDLE_MIN = 8; // PDF pt 기준 최소 크기
 
 export class AnnotationEditor {
   /**
    * @param viewer PdfViewer
-   * @param opts.canEdit   내가 표시를 남길 수 있는가
-   * @param opts.userId    내 사용자 id (남의 주석은 못 지우게)
-   * @param opts.onChange  변경될 때마다 호출 (자동저장용)
+   * @param opts.onChange  편집이 끝날 때마다 호출 (실행취소 기록·저장 표시용)
+   * @param opts.onLiveChange 끄는 중에도 계속 호출 (미리보기 갱신용)
    */
-  constructor(viewer, { canEdit = false, userId = null, isAdmin = false, onChange = () => {} } = {}) {
+  constructor(viewer, { onChange = () => {} } = {}) {
     this.viewer = viewer;
-    this.canEdit = canEdit;
-    this.userId = userId;
-    this.isAdmin = isAdmin;
     this.onChange = onChange;
 
     this.items = [];
@@ -56,10 +53,9 @@ export class AnnotationEditor {
     this.renderAll();
   }
 
-  /** 서버로 보낼 형태 (임시 id는 빼고 보낸다 — 서버가 새로 발급) */
+  /** 저장(굽기)에 넘길 형태 */
   toPayload() {
     return this.items.map((a, i) => ({
-      id: a.id > 0 ? a.id : undefined,
       page: a.page,
       type: a.type,
       x: round(a.x), y: round(a.y), w: round(a.w), h: round(a.h),
@@ -67,6 +63,10 @@ export class AnnotationEditor {
       z: i,
       data: a.data ?? {},
     }));
+  }
+
+  get count() {
+    return this.items.length;
   }
 
   setTool(tool) {
@@ -104,13 +104,9 @@ export class AnnotationEditor {
     this.onSelect?.(this.items.find((a) => a.id === id) ?? null);
   }
 
-  mine(a) {
-    return this.isAdmin || (!a.locked && (a.author_id == null || a.author_id === this.userId));
-  }
-
   remove(id) {
     const idx = this.items.findIndex((a) => a.id === id);
-    if (idx < 0 || !this.mine(this.items[idx])) return;
+    if (idx < 0) return;
     const [gone] = this.items.splice(idx, 1);
     this.select(null);
     this.renderPage(gone.page);
@@ -119,7 +115,7 @@ export class AnnotationEditor {
 
   clearPage(pageNo) {
     const before = this.items.length;
-    this.items = this.items.filter((a) => a.page !== pageNo || !this.mine(a));
+    this.items = this.items.filter((a) => a.page !== pageNo);
     if (this.items.length !== before) {
       this.renderPage(pageNo);
       this._changed();
@@ -127,12 +123,37 @@ export class AnnotationEditor {
     return before - this.items.length;
   }
 
+  clearAll() {
+    const n = this.items.length;
+    this.items = [];
+    this.select(null);
+    this.renderAll();
+    this._changed();
+    return n;
+  }
+
+  /** 페이지가 지워지거나 순서가 바뀌었을 때 주석을 따라 옮긴다 */
+  remapPages(pageMap) {
+    const kept = [];
+    let dropped = 0;
+    for (const a of this.items) {
+      const next = pageMap[a.page];
+      if (next == null) { dropped++; continue; }
+      kept.push({ ...a, page: next });
+    }
+    this.items = kept;
+    this.select(null);
+    this.renderAll();
+    this._changed();
+    return dropped;
+  }
+
   _changed() {
     this.onChange(this.items);
   }
 
   _handleKey(e) {
-    if (!this.canEdit || !this.selectedId) return;
+    if (!this.selectedId) return;
     const tag = document.activeElement?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || document.activeElement?.isContentEditable) return;
 
@@ -147,7 +168,7 @@ export class AnnotationEditor {
     if (nudge) {
       e.preventDefault();
       const a = this.items.find((x) => x.id === this.selectedId);
-      if (!a || !this.mine(a)) return;
+      if (!a) return;
       const step = e.shiftKey ? 10 : 1;
       a.x += nudge[0] * step;
       a.y += nudge[1] * step;
@@ -191,9 +212,8 @@ export class AnnotationEditor {
       height: `${rect.height}px`,
     });
 
-    const editable = this.canEdit && this.mine(a);
-    node.classList.toggle('is-selectable', editable);
-    node.style.pointerEvents = editable ? 'auto' : 'none';
+    node.classList.add('is-selectable');
+    node.style.pointerEvents = 'auto';
     if (a.id === this.selectedId) node.classList.add('is-selected');
 
     const d = a.data ?? {};
@@ -230,7 +250,7 @@ export class AnnotationEditor {
       case ANNOT.STAMP: {
         const img = document.createElement('img');
         img.className = 'annot__img';
-        img.src = resolveImageSrc(d.dataUrl ?? d.src);
+        img.src = d.dataUrl ?? d.src ?? '';
         img.alt = a.type === ANNOT.STAMP ? '도장' : a.type === ANNOT.SIGN ? '서명' : '이미지';
         img.draggable = false;
         node.appendChild(img);
@@ -254,19 +274,17 @@ export class AnnotationEditor {
         inner.textContent = d.text ?? '';
         node.appendChild(inner);
 
-        if (editable) {
-          node.addEventListener('dblclick', (e) => {
-            e.stopPropagation();
-            this._editText(a, inner);
-          });
-        }
+        node.addEventListener('dblclick', (e) => {
+          e.stopPropagation();
+          this._editText(a, inner);
+        });
         break;
       }
       default:
         return null;
     }
 
-    if (editable && a.id === this.selectedId) {
+    if (a.id === this.selectedId) {
       const handle = document.createElement('div');
       handle.className = 'annot__handle annot__handle--se';
       handle.dataset.resize = '1';
@@ -367,7 +385,7 @@ export class AnnotationEditor {
   // ─────────────────────────────  포인터 조작  ─────────────────────────────
 
   _onPointerDown(e) {
-    if (!this.canEdit || e.button !== 0) return;
+    if (e.button !== 0) return;
     if (e.target.closest('.annot__del')) return;
 
     const pageNo = this.viewer.pageAt(e.clientX, e.clientY);
@@ -378,7 +396,7 @@ export class AnnotationEditor {
     // 이미 있는 주석을 잡은 경우 → 이동 / 크기 조절
     if (hit && !this.tool) {
       const a = this.items.find((x) => x.id === Number(hit.dataset.id));
-      if (!a || !this.mine(a)) return;
+      if (!a) return;
       this.select(a.id);
       if (document.activeElement?.isContentEditable) return;
       e.preventDefault();
@@ -560,16 +578,23 @@ export class AnnotationEditor {
     });
   }
 
-  /** 내 서명 / 도장 찍기 */
-  _placeStamp(pageNo, at) {
+  /** 저장해 둔 내 서명 / 도장 찍기 */
+  async _placeStamp(pageNo, at) {
     const kind = this.tool === ANNOT.SIGN ? 'sign' : 'stamp';
-    const src = `user:${this.userId}:${kind}`;
-    const size = kind === 'stamp' ? 46 : 78;
-    const h = kind === 'stamp' ? 46 : 34;
+    const dataUrl = getMyStamp(kind);
+    if (!dataUrl) {
+      this.onNeedStamp?.(kind); // 아직 등록 전이면 등록 창을 띄운다
+      this.setTool(null);
+      return;
+    }
+
+    const { width, height } = await imageSize(dataUrl);
+    const w = kind === 'stamp' ? 48 : 90;
+    const h = (height / width) * w;
     this._add({
       page: pageNo, type: this.tool,
-      x: at.x - size / 2, y: at.y - h / 2, w: size, h,
-      data: { src },
+      x: at.x - w / 2, y: at.y - h / 2, w, h,
+      data: { dataUrl },
     });
     this.setTool(null);
   }
@@ -577,8 +602,8 @@ export class AnnotationEditor {
   async _placeImage(pageNo, at) {
     const file = await pickFile('image/png,image/jpeg');
     if (!file) return this.setTool(null);
-    if (file.size > 2 * 1024 * 1024) {
-      this.onError?.('이미지는 2MB 이하만 넣을 수 있습니다.');
+    if (file.size > MAX_IMAGE_BYTES) {
+      this.onError?.(`이미지는 ${MAX_IMAGE_BYTES / 1024 / 1024}MB 이하만 넣을 수 있습니다.`);
       return this.setTool(null);
     }
     const dataUrl = await new Promise((res) => {
@@ -587,7 +612,8 @@ export class AnnotationEditor {
       r.readAsDataURL(file);
     });
     const dims = await imageSize(dataUrl);
-    const w = 150;
+    // 페이지 너비의 절반 정도로 시작해 조절하기 편하게
+    const w = Math.min(240, this.viewer.pageSize(pageNo).width * 0.45);
     const h = (dims.height / dims.width) * w;
     this._add({ page: pageNo, type: ANNOT.IMAGE, x: at.x, y: at.y - h, w, h, data: { dataUrl } });
     this.setTool(null);
@@ -598,8 +624,6 @@ export class AnnotationEditor {
       id: this._nextTempId--,
       rotation: 0,
       z: this.items.length,
-      author_id: this.userId,
-      locked: 0,
       ...partial,
     };
     this.items.push(a);
@@ -639,28 +663,7 @@ function svgEl(tag, attrs) {
   return node;
 }
 
-/** 'user:12:stamp' 같은 서버 참조를 실제 이미지 URL로 */
-function resolveImageSrc(src) {
-  if (!src) return '';
-  const m = /^user:(\d+):(sign|stamp)$/.exec(src);
-  if (m) return `/api/users/${m[1]}/${m[2]}`;
-  const s = /^step:(\d+)$/.exec(src);
-  if (s) return `/api/steps/${s[1]}/snapshot`;
-  return src; // data:URL
-}
-
 const round = (v) => Math.round((Number(v) || 0) * 100) / 100;
-
-function pickFile(accept) {
-  return new Promise((resolve) => {
-    const input = document.createElement('input');
-    input.type = 'file';
-    input.accept = accept;
-    input.onchange = () => resolve(input.files?.[0] ?? null);
-    input.oncancel = () => resolve(null);
-    input.click();
-  });
-}
 
 const imageSize = (src) =>
   new Promise((resolve) => {
@@ -669,5 +672,3 @@ const imageSize = (src) =>
     img.onerror = () => resolve({ width: 1, height: 1 });
     img.src = src;
   });
-
-export { esc };

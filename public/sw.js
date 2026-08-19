@@ -1,18 +1,31 @@
 /**
- * 서비스워커.
+ * 서비스워커 — 오프라인에서도 쓸 수 있게 앱 파일을 캐시한다.
  *
- * 앱 껍데기와 pdf.js 같은 무거운 라이브러리만 캐시한다.
- * 결재 문서와 API 응답은 절대 캐시하지 않는다 — 오래된 결재 상태를 보여주면
- * 이미 승인된 문서를 다시 승인하려 드는 등 실제 업무 사고로 이어진다.
+ * PDF 자체는 서버로 보내지 않으므로 캐시할 것도 없다.
+ * 한글 폰트(10MB)는 처음 쓸 때 받아 캐시해 두면 그 뒤로는 오프라인에서도 저장할 수 있다.
  */
-const VERSION = 'dhpdf-v1';
+const VERSION = 'dhpdf-v2';
 const SHELL = `${VERSION}-shell`;
 
-// index.html 은 넣지 않는다 — 서버가 요청마다 CSP nonce 를 새로 심어 보내므로
-// 캐시된 사본을 쓰면 인라인 스크립트가 막혀 앱이 뜨지 않는다.
 const SHELL_FILES = [
   '/',
   '/css/app.css',
+  '/js/main.js',
+  '/js/ui.js',
+  '/js/files.js',
+  '/js/history.js',
+  '/js/constants.js',
+  '/js/fontsubset.js',
+  '/js/stamps.js',
+  '/js/viewer/pdfviewer.js',
+  '/js/editor/overlay.js',
+  '/js/editor/tools.js',
+  '/js/editor/signpad.js',
+  '/js/editor/pages.js',
+  '/js/editor/forms.js',
+  '/js/editor/textedit.js',
+  '/js/editor/draw.js',
+  '/js/editor/export.js',
   '/manifest.webmanifest',
   '/icons/icon-192.png',
   '/icons/apple-touch-icon.png',
@@ -42,13 +55,11 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  // API·문서 파일은 언제나 네트워크. 캐시된 결재 상태는 위험하다.
-  if (url.pathname.startsWith('/api/')) return;
+  // 라이브러리·폰트·아이콘은 내용이 바뀌지 않으므로 캐시 우선.
+  // 앱 코드도 오프라인 대비로 캐시하되, 온라인이면 새 것을 먼저 본다.
+  const isImmutable = /^\/(vendor|fonts|icons)\//.test(url.pathname);
 
-  // 라이브러리·아이콘·폰트는 내용이 바뀌지 않으므로 캐시 우선
-  const isStatic = /^\/(vendor|icons|css|js|shared)\//.test(url.pathname);
-
-  if (isStatic) {
+  if (isImmutable) {
     e.respondWith(
       caches.match(request).then((hit) =>
         hit ?? fetch(request).then((res) => {
@@ -62,8 +73,15 @@ self.addEventListener('fetch', (e) => {
     return;
   }
 
-  // 그 밖의 화면 요청은 네트워크 우선, 끊겼을 때만 캐시된 앱 껍데기로
   e.respondWith(
-    fetch(request).catch(() => caches.match(request).then((hit) => hit ?? caches.match('/'))),
+    fetch(request)
+      .then((res) => {
+        if (res.ok) {
+          const copy = res.clone();
+          caches.open(SHELL).then((c) => c.put(request, copy));
+        }
+        return res;
+      })
+      .catch(() => caches.match(request).then((hit) => hit ?? caches.match('/'))),
   );
 });

@@ -1,24 +1,26 @@
 {
-  "name": "dhpdf 전자결재",
-  "short_name": "전자결재",
-  "description": "PDF 뷰어·편집기와 사내 전자결재를 하나로",
+  "name": "dhpdf PDF 편집기",
+  "short_name": "PDF 편집기",
+  "description": "PDF를 열어 표시하고 고쳐 저장합니다. 파일은 이 컴퓨터를 떠나지 않습니다.",
   "lang": "ko",
-  "dir": "ltr",
-  "start_url": "/#/inbox",
+  "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "any",
-  "background_color": "#f2f4f7",
+  "background_color": "#eef0f4",
   "theme_color": "#1e3a5f",
-  "categories": ["business", "productivity"],
+  "categories": ["productivity", "utilities"],
   "icons": [
     { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
     { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
     { "src": "/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ],
-  "shortcuts": [
-    { "name": "받은 결재", "url": "/#/inbox", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }] },
-    { "name": "새 기안", "url": "/#/draft/new", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }] },
-    { "name": "위변조 검증", "url": "/#/verify", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }] }
+  "file_handlers": [
+    {
+      "action": "/",
+      "accept": { "application/pdf": [".pdf"] },
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }],
+      "launch_type": "single-client"
+    }
   ]
 }

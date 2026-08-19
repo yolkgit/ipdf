@@ -5,3 +5,6 @@ public/vendor/
 *.log
 .DS_Store
 Thumbs.db
+
+sample.pdf
+sample.png
