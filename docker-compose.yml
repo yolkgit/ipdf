@@ -1,0 +1,16 @@
+services:
+  dhpdf:
+    build: .
+    container_name: dhpdf
+    restart: unless-stopped
+    ports:
+      - "3009:3000"
+    volumes:
+      - ./data:/app/data
+    environment:
+      - PORT=3000
+      - DB_PATH=/app/data/dhpdf.db
+      - FILE_DIR=/app/data/files
+      - TZ=Asia/Seoul
+      - SESSION_SECRET=${SESSION_SECRET:?SESSION_SECRET를 .env에 설정하세요}
+      - PUBLIC_BASE_URL=${PUBLIC_BASE_URL:-http://localhost:3009}

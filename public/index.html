@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>dhpdf 전자결재</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=5">
+<meta name="theme-color" content="#1e3a5f">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="PDF 뷰어·편집기와 사내 전자결재를 하나로">
+
+<!-- iOS 홈 화면 추가 시 앱처럼 뜨게 -->
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="전자결재">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icons/icon-192.png" type="image/png">
+<link rel="stylesheet" href="/css/app.css">
+
+<!-- nonce 는 서버가 요청마다 새로 채워 넣는다 (CSP가 인라인 스크립트를 막기 때문) -->
+<script nonce="__CSP_NONCE__">
+  // pdf.js 6.x 는 Promise.withResolvers 를 쓴다 (Safari 17.4 미만에 없음).
+  // 구형 iPad에서도 뷰어가 뜨도록 최소한의 폴리필을 둔다.
+  if (typeof Promise.withResolvers !== 'function') {
+    Promise.withResolvers = function () {
+      let resolve, reject;
+      const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+      return { promise, resolve, reject };
+    };
+  }
+</script>
+
+<script type="importmap" nonce="__CSP_NONCE__">
+{
+  "imports": {
+    "pdf-lib": "/vendor/pdf-lib.esm.js",
+    "pdfjs": "/vendor/pdfjs/pdf.mjs",
+    "shared/": "/shared/"
+  }
+}
+</script>
+</head>
+<body>
+
+<div id="app" class="app" hidden>
+  <header class="topbar">
+    <button class="topbar__menu icon-btn" data-act="toggle-nav" aria-label="메뉴">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+    </button>
+    <a class="brand" href="#/inbox">
+      <span class="brand__mark">결</span>
+      <span class="brand__text">dhpdf 전자결재</span>
+    </a>
+    <form class="topbar__search" data-act="search">
+      <input type="search" name="q" placeholder="문서번호 · 제목 검색" autocomplete="off">
+    </form>
+    <div class="topbar__right">
+      <button class="icon-btn" data-act="refresh" title="새로고침" aria-label="새로고침">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6"/></svg>
+      </button>
+      <div class="usermenu">
+        <button class="usermenu__btn" data-act="usermenu"><span data-bind="user-name"></span> ▾</button>
+        <div class="usermenu__pop" hidden>
+          <a href="#/mypage">내 정보 · 서명/도장</a>
+          <a href="#/verify">문서 위변조 검증</a>
+          <button data-act="logout">로그아웃</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <nav class="nav" data-nav>
+    <a href="#/inbox"     data-route="inbox"><i>📥</i><span>받은 결재</span><b class="badge" data-badge="inbox"></b></a>
+    <a href="#/upcoming"  data-route="upcoming"><i>⏳</i><span>결재 예정</span></a>
+    <a href="#/drafted"   data-route="drafted"><i>📤</i><span>올린 결재</span><b class="badge" data-badge="drafted"></b></a>
+    <a href="#/referred"  data-route="referred"><i>👀</i><span>참조 문서</span><b class="badge" data-badge="referred"></b></a>
+    <a href="#/done"      data-route="done"><i>✅</i><span>완료 문서</span></a>
+    <hr>
+    <a href="#/draft/new" data-route="draft" class="nav__cta"><i>✏️</i><span>새 기안</span></a>
+    <hr>
+    <a href="#/org"    data-route="org"><i>🏢</i><span>조직도</span></a>
+    <a href="#/mypage" data-route="mypage"><i>🖋️</i><span>서명 · 도장</span></a>
+    <a href="#/admin"  data-route="admin" data-admin-only hidden><i>⚙️</i><span>관리자</span></a>
+  </nav>
+
+  <main class="main" data-view></main>
+</div>
+
+<div id="boot" class="boot">
+  <div class="boot__spinner"></div>
+  <p>불러오는 중…</p>
+</div>
+
+<div class="toasts" data-toasts></div>
+<dialog class="modal" data-modal></dialog>
+
+<script type="module" src="/js/main.js"></script>
+</body>
+</html>
