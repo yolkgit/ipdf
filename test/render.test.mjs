@@ -193,6 +193,58 @@ test('띄어쓰기 폭이 정상이다 — 예상한 자리에 그려진다', as
     `그려진 폭(${renderedWidth.toFixed(1)}pt)이 예상(${withSpace.toFixed(1)}pt)보다 넓다 — 공백이 벌어졌다`);
 });
 
+test('서명·도장 이미지가 여러 개 찍힌다', async () => {
+  // 색이 다른 정사각형 PNG 두 장으로 서로 다른 도장을 흉내낸다
+  const png = (r, g, b) => {
+    const c = createCanvas(80, 80);
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = `rgb(${r},${g},${b})`;
+    ctx.fillRect(0, 0, 80, 80);
+    return `data:image/png;base64,${c.toBuffer('image/png').toString('base64')}`;
+  };
+
+  const 도장A = { x: 60, y: 700, w: 48, h: 48 };
+  const 도장B = { x: 200, y: 700, w: 48, h: 48 };
+  const 서명 = { x: 60, y: 600, w: 90, h: 34 };
+
+  const doc = await PDFDocument.create();
+  const page = doc.addPage(A4);
+  const embedImage = async (src) => {
+    const b64 = /^data:image\/png;base64,(.+)$/.exec(src)?.[1];
+    return b64 ? doc.embedPng(Buffer.from(b64, 'base64')) : null;
+  };
+
+  const annots = [
+    { page: 1, type: 'stamp', ...도장A, z: 0, data: { dataUrl: png(192, 39, 28), name: '회사 인감' } },
+    { page: 1, type: 'stamp', ...도장B, z: 1, data: { dataUrl: png(21, 101, 192), name: '경리부 도장' } },
+    { page: 1, type: 'sign', ...서명, z: 2, data: { dataUrl: png(17, 17, 17), name: '내 사인' } },
+  ];
+  for (const a of annots) await drawAnnotation(page, a, { font: null, embedImage });
+
+  const bytes = await doc.save();
+  const pdf = await getDocument({ data: new Uint8Array(bytes), useSystemFonts: false }).promise;
+  const vp = (await pdf.getPage(1)).getViewport({ scale: SCALE });
+  const canvas = createCanvas(Math.ceil(vp.width), Math.ceil(vp.height));
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  await (await pdf.getPage(1)).render({ canvasContext: ctx, viewport: vp }).promise;
+  const img = { canvas, data: ctx.getImageData(0, 0, canvas.width, canvas.height).data };
+
+  for (const [label, box] of [['도장A', 도장A], ['도장B', 도장B], ['서명', 서명]]) {
+    assert.ok(inkIn(img, box) > 1000, `${label} 이 찍히지 않았다`);
+  }
+
+  // 색이 서로 달라야 한다 — 같은 이미지를 재사용하고 있지 않은지 확인
+  const colorAt = ({ x, y, w, h }) => {
+    const px = Math.round((x + w / 2) * SCALE);
+    const py = Math.round((A4[1] - y - h / 2) * SCALE);
+    const i = (py * canvas.width + px) * 4;
+    return `${img.data[i]},${img.data[i + 1]},${img.data[i + 2]}`;
+  };
+  assert.notEqual(colorAt(도장A), colorAt(도장B), '두 도장이 같은 그림으로 찍혔다');
+});
+
 test('주석이 없으면 폰트를 넣지 않는다 — 빈 저장은 가벼워야 한다', async () => {
   const { bytes } = await renderWith([]);
   assert.ok(bytes.length < 3000, `주석 없는 PDF가 너무 크다 (${bytes.length}바이트)`);

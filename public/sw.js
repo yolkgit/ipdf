@@ -4,7 +4,7 @@
  * PDF 자체는 서버로 보내지 않으므로 캐시할 것도 없다.
  * 한글 폰트(10MB)는 처음 쓸 때 받아 캐시해 두면 그 뒤로는 오프라인에서도 저장할 수 있다.
  */
-const VERSION = 'dhpdf-v2';
+const VERSION = 'dhpdf-v3';
 const SHELL = `${VERSION}-shell`;
 
 const SHELL_FILES = [
@@ -17,6 +17,8 @@ const SHELL_FILES = [
   '/js/constants.js',
   '/js/fontsubset.js',
   '/js/stamps.js',
+  '/js/stamplib.js',
+  '/js/db.js',
   '/js/viewer/pdfviewer.js',
   '/js/editor/overlay.js',
   '/js/editor/tools.js',

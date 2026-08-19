@@ -14,7 +14,8 @@ import { TextEditMode } from './editor/textedit.js';
 import { buildPdf, readDocumentInfo } from './editor/export.js';
 import { collectValues, fieldsHtml, fillFields, readFields } from './editor/forms.js';
 import { deletePages, extractPages, mergePdf, movePage, pdfFromImages, rotatePages } from './editor/pages.js';
-import { openStampSettings } from './stamps.js';
+import { chooseStamp, openStampSettings } from './stamps.js';
+import { migrateLegacy } from './stamplib.js';
 
 /** 지금 편집 중인 문서 */
 const doc = {
@@ -37,6 +38,7 @@ async function boot() {
   $('#boot')?.remove();
   wireChrome();
   wireShortcuts();
+  await migrateLegacy(); // 예전 방식으로 하나씩 저장해 둔 서명·도장을 보관함으로 옮긴다
   await showWelcome();
   warmUp(); // 한글 폰트를 미리 받아둔다 (저장할 때 기다리지 않도록)
 
@@ -161,9 +163,14 @@ async function mountEditor() {
 
   editor = new AnnotationEditor(viewer, { onChange: () => onEdit() });
   editor.onError = (m) => toast(m, 'err');
+  // 고르지 않은 채로 찍으려 하면 고르는 창을 띄운다
   editor.onNeedStamp = async (kind) => {
-    const saved = await openStampSettings(kind);
-    if (saved) toast(`${kind === 'sign' ? '서명' : '도장'}을 저장했습니다. 다시 눌러 찍어 주세요.`, 'ok');
+    const item = await chooseStamp(kind);
+    if (item) {
+      editor.armStamp(item);
+      editor.setTool(kind === 'sign' ? 'sign' : 'stamp');
+      toast(`‘${item.name}’ — 문서를 눌러 찍으세요.`);
+    }
   };
 
   textEdit = new TextEditMode(viewer, editor);
@@ -175,6 +182,7 @@ async function mountEditor() {
   toolbar = wireToolbar(document, editor, viewer, {
     textedit: toggleTextEdit,
     formfill: openFormFill,
+    chooseStamp, // 서명·도장 버튼을 누르면 무엇을 찍을지 먼저 고른다
     'clear-page': () => {
       const n = editor.clearPage(viewer.currentPage);
       toast(n ? `${viewer.currentPage}쪽에서 ${n}개를 지웠습니다.` : '지울 표시가 없습니다.');

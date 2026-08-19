@@ -6,7 +6,6 @@
  * 저장하기 전까지는 원본이 그대로 남는다.
  */
 import { ANNOT, MAX_IMAGE_BYTES } from '../constants.js';
-import { getMyStamp } from './signpad.js';
 import { pickFile } from '../files.js';
 
 const HANDLE_MIN = 8; // PDF pt 기준 최소 크기
@@ -32,6 +31,7 @@ export class AnnotationEditor {
       bg: '#ffffff',
     };
     this.selectedId = null;
+    this.armedStamp = null; // 지금 찍기로 골라 둔 서명·도장
     this._nextTempId = -1;
     this._draft = null;
 
@@ -578,25 +578,34 @@ export class AnnotationEditor {
     });
   }
 
-  /** 저장해 둔 내 서명 / 도장 찍기 */
+  /**
+   * 골라 둔 서명 / 도장 찍기.
+   * 여러 곳에 연달아 찍는 일이 흔하므로 도구를 풀지 않는다 (Esc 로 해제).
+   */
   async _placeStamp(pageNo, at) {
     const kind = this.tool === ANNOT.SIGN ? 'sign' : 'stamp';
-    const dataUrl = getMyStamp(kind);
-    if (!dataUrl) {
-      this.onNeedStamp?.(kind); // 아직 등록 전이면 등록 창을 띄운다
+    const item = this.armedStamp?.kind === kind ? this.armedStamp : null;
+    if (!item) {
+      this.onNeedStamp?.(kind); // 아직 고르지 않았으면 고르는 창을 띄운다
       this.setTool(null);
       return;
     }
 
-    const { width, height } = await imageSize(dataUrl);
+    const { width, height } = await imageSize(item.dataUrl);
+    // 도장은 실제 인감만 하게, 서명은 조금 넓게 시작한다
     const w = kind === 'stamp' ? 48 : 90;
     const h = (height / width) * w;
+
     this._add({
       page: pageNo, type: this.tool,
       x: at.x - w / 2, y: at.y - h / 2, w, h,
-      data: { dataUrl },
+      data: { dataUrl: item.dataUrl, name: item.name },
     });
-    this.setTool(null);
+  }
+
+  /** 찍을 서명·도장을 정한다 (null 이면 해제) */
+  armStamp(item) {
+    this.armedStamp = item ?? null;
   }
 
   async _placeImage(pageNo, at) {

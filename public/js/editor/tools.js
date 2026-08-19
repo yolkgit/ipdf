@@ -12,9 +12,12 @@ const TOOLS = [
   { id: ANNOT.ARROW, icon: '↗', label: '화살표', key: 'A' },
   { id: ANNOT.LINE, icon: '／', label: '선' },
   { id: ANNOT.IMAGE, icon: '🖼', label: '이미지', title: 'PNG · JPG 넣기' },
-  { id: ANNOT.SIGN, icon: '✒', label: '서명', title: '저장해 둔 내 서명을 찍습니다' },
-  { id: ANNOT.STAMP, icon: '㊞', label: '도장', title: '저장해 둔 내 도장을 찍습니다' },
+  { id: ANNOT.SIGN, icon: '✒', label: '서명', title: '등록해 둔 서명을 골라 찍습니다' },
+  { id: ANNOT.STAMP, icon: '㊞', label: '도장', title: '등록해 둔 도장을 골라 찍습니다' },
 ];
+
+/** 서명·도장은 무엇을 찍을지 먼저 골라야 하므로 따로 다룬다 */
+const STAMP_TOOLS = new Set([ANNOT.SIGN, ANNOT.STAMP]);
 
 export function toolbarHtml() {
   return html`
@@ -84,10 +87,34 @@ export function wireToolbar(root, editor, viewer, actions = {}) {
   };
   setActive(null);
 
-  const choose = (id) => {
-    const next = editor.tool === id ? null : id;
-    editor.setTool(next);
-    setActive(next);
+  /** 서명·도장 버튼에 지금 고른 것의 이름을 보여 준다 */
+  const setStampLabel = (tool, name) => {
+    const btn = $(`[data-tool="${tool}"] .tool__label`, bar);
+    if (btn) btn.textContent = name || (tool === ANNOT.SIGN ? '서명' : '도장');
+  };
+
+  const choose = async (id) => {
+    if (editor.tool === id) {
+      // 같은 도구를 다시 누르면 해제
+      editor.setTool(null);
+      editor.armStamp(null);
+      setActive(null);
+      if (STAMP_TOOLS.has(id)) setStampLabel(id, null);
+      return;
+    }
+
+    if (STAMP_TOOLS.has(id)) {
+      const kind = id === ANNOT.SIGN ? 'sign' : 'stamp';
+      const item = await actions.chooseStamp?.(kind);
+      if (!item) return; // 고르지 않았으면 도구를 켜지 않는다
+      editor.armStamp(item);
+      setStampLabel(id, item.name);
+    } else {
+      editor.armStamp(null);
+    }
+
+    editor.setTool(id);
+    setActive(id);
   };
 
   bar.addEventListener('click', (e) => {
@@ -104,8 +131,9 @@ export function wireToolbar(root, editor, viewer, actions = {}) {
     editor.setStyle({ [key]: e.target.type === 'color' ? e.target.value : Number(e.target.value) });
   });
 
-  // 한 번 쓰고 끝나는 도구(글상자·이미지·서명·도장)는 놓자마자 선택 모드로 돌아간다
-  const ONE_SHOT = new Set([ANNOT.TEXT, ANNOT.IMAGE, ANNOT.SIGN, ANNOT.STAMP]);
+  // 한 번 쓰고 끝나는 도구는 놓자마자 선택 모드로 돌아간다.
+  // 서명·도장은 여러 곳에 연달아 찍는 일이 흔해 여기서 뺐다 (Esc 로 해제).
+  const ONE_SHOT = new Set([ANNOT.TEXT, ANNOT.IMAGE]);
   const origAdd = editor._add.bind(editor);
   editor._add = (partial) => {
     const a = origAdd(partial);

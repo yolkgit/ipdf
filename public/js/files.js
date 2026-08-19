@@ -6,6 +6,8 @@
  * Safari·iOS 처럼 이 API 가 없는 곳에서는 파일 선택 + 내려받기로 대신한다.
  */
 
+import { STORE, tx } from './db.js';
+
 export const canOverwrite = typeof window.showSaveFilePicker === 'function';
 
 const PDF_TYPES = {
@@ -145,37 +147,12 @@ export const pickFile = (accept, multiple = false) =>
 // FileSystemFileHandle 은 IndexedDB 에 그대로 저장할 수 있어서,
 // 브라우저를 껐다 켜도 "최근 파일"에서 바로 열 수 있다.
 
-const DB_NAME = 'dhpdf';
-const STORE = 'recent';
 const MAX_RECENT = 12;
-
-function openDb() {
-  return new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, 1);
-    req.onupgradeneeded = () => {
-      if (!req.result.objectStoreNames.contains(STORE)) {
-        req.result.createObjectStore(STORE, { keyPath: 'key' });
-      }
-    };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
-}
-
-const tx = async (mode, fn) => {
-  const db = await openDb();
-  return new Promise((resolve, reject) => {
-    const t = db.transaction(STORE, mode);
-    const result = fn(t.objectStore(STORE));
-    t.oncomplete = () => resolve(result?.result ?? result);
-    t.onerror = () => reject(t.error);
-  });
-};
 
 export async function rememberFile({ handle, name, size }) {
   if (!handle) return; // 핸들이 없으면 다시 열 방법이 없어 기록할 이유도 없다
   try {
-    await tx('readwrite', (store) =>
+    await tx(STORE.RECENT, 'readwrite', (store) =>
       store.put({ key: `${name}::${size}`, handle, name, size, openedAt: Date.now() }));
     await trimRecent();
   } catch (e) {
@@ -185,7 +162,7 @@ export async function rememberFile({ handle, name, size }) {
 
 export async function recentFiles() {
   try {
-    const all = await tx('readonly', (store) => store.getAll());
+    const all = await tx(STORE.RECENT, 'readonly', (store) => store.getAll());
     return (all ?? []).sort((a, b) => b.openedAt - a.openedAt);
   } catch {
     return [];
@@ -194,7 +171,7 @@ export async function recentFiles() {
 
 export async function forgetFile(key) {
   try {
-    await tx('readwrite', (store) => store.delete(key));
+    await tx(STORE.RECENT, 'readwrite', (store) => store.delete(key));
   } catch { /* 지우기 실패는 무시 */ }
 }
 

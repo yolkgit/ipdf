@@ -328,12 +328,34 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 8px 0; }
   border: 1px dashed var(--line-strong); border-radius: var(--radius);
   background: #fff; touch-action: none; display: block; width: 100%;
 }
-.stamp-current { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
-.stamp-current__row { display: flex; align-items: center; gap: 14px; }
-.stamp-current__row img {
-  max-width: 190px; max-height: 92px; object-fit: contain;
-  background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 5px;
+
+/* 보관함 목록 */
+.stamplist { display: grid; gap: 7px; max-height: 320px; overflow-y: auto; }
+.stampitem {
+  display: grid; grid-template-columns: 84px 1fr auto; gap: 12px; align-items: center;
+  padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-2);
 }
+.stampitem img {
+  width: 84px; height: 52px; object-fit: contain;
+  background: #fff; border: 1px solid var(--line); border-radius: 5px; padding: 3px;
+}
+.stampitem__name {
+  min-height: 30px; padding: 4px 8px; border: 1px solid transparent; border-radius: 5px;
+  background: transparent; font-weight: 600;
+}
+.stampitem__name:hover { border-color: var(--line-strong); background: var(--surface); }
+.stampitem__name:focus { outline: none; border-color: var(--accent); background: var(--surface); }
+
+/* 찍을 것 고르기 */
+.stamppick { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 10px; }
+.stamppick__item {
+  display: grid; gap: 6px; justify-items: center; padding: 10px 8px; cursor: pointer;
+  border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface);
+}
+.stamppick__item:hover { border-color: var(--accent); background: var(--surface-2); }
+.stamppick__item.is-last { border-color: var(--accent); }
+.stamppick__item img { width: 100%; height: 62px; object-fit: contain; }
+.stamppick__item span { font-size: 12.5px; font-weight: 600; text-align: center; word-break: break-all; }
 
 /* ─────────────────────────────  좁은 화면  ───────────────────────────── */
 
