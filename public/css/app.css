@@ -105,6 +105,24 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 8px 0; }
 .statusbar > * { flex: 0 0 auto; }
 .statusbar__sep { width: 1px; height: 18px; background: var(--line); margin: 0 4px; }
 .statusbar__msg { color: var(--text-3); white-space: nowrap; }
+.statusbar__group {
+  display: flex; align-items: center; gap: 2px;
+  border: 1px solid var(--line); border-radius: var(--radius); padding: 1px;
+}
+.statusbar__page {
+  width: 42px; height: 24px; padding: 0 4px; text-align: center;
+  border: 1px solid transparent; border-radius: 4px; background: transparent;
+  font-variant-numeric: tabular-nums;
+}
+.statusbar__page:hover { border-color: var(--line-strong); background: var(--surface); }
+.statusbar__page:focus { outline: none; border-color: var(--accent); background: var(--surface); }
+.statusbar__total { color: var(--text-3); padding-right: 4px; white-space: nowrap; }
+.statusbar__zoom {
+  height: 24px; min-width: 92px; padding: 0 4px; cursor: pointer;
+  border: 1px solid transparent; border-radius: 4px; background: transparent;
+}
+.statusbar__zoom:hover { border-color: var(--line-strong); background: var(--surface); }
+.statusbar [data-layout-mode].is-active { background: var(--accent); color: #fff; }
 
 /* ─────────────────────────────  공통 부품  ───────────────────────────── */
 
@@ -311,7 +329,13 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 8px 0; }
 .thumb__no {
   position: absolute; right: 4px; bottom: 4px; background: rgba(0, 0, 0, .66); color: #fff;
   font-size: 10.5px; padding: 1px 6px; border-radius: 9px; font-variant-numeric: tabular-nums;
+  z-index: 2;
 }
+/* 썸네일 위에 겹쳐 그리는 표시 — 눌러서 고를 수는 없고 보여주기만 한다.
+   크기·위치는 renderThumbs 가 캔버스 내부 픽셀에 맞춰 잡아 준다. */
+.thumb__overlay { position: absolute; left: 0; top: 0; pointer-events: none; }
+.thumb__overlay .annot { position: absolute; }
+.thumb__overlay .annot__text { overflow: hidden; white-space: pre-wrap; word-break: break-word; }
 
 /* 끌어다 놓을 자리 표시선 */
 .thumbs__drop {
@@ -321,6 +345,15 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 8px 0; }
 }
 
 .pagewrap { position: relative; margin: 0 auto 20px; width: max-content; }
+
+/* 두 장씩 보기 — 책처럼 나란히 */
+.pagerow {
+  display: flex; justify-content: center; align-items: flex-start;
+  gap: 16px; margin-bottom: 20px;
+}
+.pagerow .pagewrap { margin: 0; }
+/* 한 장씩 보기 — 가운데에 한 장만 */
+.stage[data-layout='single'] { display: grid; place-content: start center; }
 .pagewrap canvas { display: block; background: #fff; box-shadow: var(--shadow); }
 .pagewrap__num { position: absolute; left: 50%; bottom: -16px; transform: translateX(-50%); font-size: 11px; color: var(--text-3); }
 

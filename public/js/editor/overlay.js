@@ -215,93 +215,25 @@ export class AnnotationEditor {
   }
 
   _nodeFor(a, rect) {
-    const node = document.createElement('div');
-    node.className = 'annot';
-    node.dataset.id = a.id;
-    node.dataset.type = a.type;
-    Object.assign(node.style, {
-      left: `${rect.left}px`,
-      top: `${rect.top}px`,
-      width: `${rect.width}px`,
-      height: `${rect.height}px`,
+    const node = buildAnnotVisual(a, rect, {
+      scale: this.viewer.scale,
+      mapPoint: (x, y) => this.viewer.toLayerRect(a.page, { x, y, w: 0, h: 0 }),
+      style: this.style,
     });
+    if (!node) return null;
 
+    node.dataset.id = a.id;
     node.classList.add('is-selectable');
     node.style.pointerEvents = 'auto';
     if (a.id === this.selectedId) node.classList.add('is-selected');
 
-    // 회전은 화면에서도 가운데를 축으로 돌린다 (draw.js 가 PDF에 그릴 때와 같은 기준)
-    if (a.rotation) {
-      node.style.transform = `rotate(${a.rotation}deg)`;
-      node.style.transformOrigin = '50% 50%';
-    }
-
-    const d = a.data ?? {};
-
-    switch (a.type) {
-      case ANNOT.HIGHLIGHT:
-        node.style.background = d.color ?? this.style.highlight;
-        node.style.opacity = d.opacity ?? 0.35;
-        node.style.mixBlendMode = 'multiply';
-        break;
-
-      case ANNOT.RECT:
-        node.style.border = `${this.viewer.ptToPx(d.lineWidth ?? 1.6)}px solid ${d.stroke ?? this.style.color}`;
-        if (d.fill) { node.style.background = d.fill; node.style.opacity = d.fillOpacity ?? 0.25; }
-        break;
-
-      case ANNOT.ELLIPSE:
-        node.style.border = `${this.viewer.ptToPx(d.lineWidth ?? 1.6)}px solid ${d.stroke ?? this.style.color}`;
-        node.style.borderRadius = '50%';
-        if (d.fill) { node.style.background = d.fill; node.style.opacity = d.fillOpacity ?? 0.25; }
-        break;
-
-      case ANNOT.LINE:
-      case ANNOT.ARROW:
-        node.appendChild(this._svgLine(a, rect));
-        break;
-
-      case ANNOT.INK:
-        node.appendChild(this._svgInk(a, rect));
-        break;
-
-      case ANNOT.IMAGE:
-      case ANNOT.SIGN:
-      case ANNOT.STAMP: {
-        const img = document.createElement('img');
-        img.className = 'annot__img';
-        img.src = d.dataUrl ?? d.src ?? '';
-        img.alt = a.type === ANNOT.STAMP ? '도장' : a.type === ANNOT.SIGN ? '서명' : '이미지';
-        img.draggable = false;
-        node.appendChild(img);
-        break;
-      }
-
-      case ANNOT.TEXTEDIT:
-      case ANNOT.TEXT: {
-        if (a.type === ANNOT.TEXTEDIT) node.style.background = d.bg ?? '#ffffff';
-        else if (d.boxFill) node.style.background = d.boxFill;
-
-        const inner = document.createElement('div');
-        inner.className = 'annot__text';
-        inner.style.cssText = `
-          font-size:${this.viewer.ptToPx(d.size ?? 12)}px;
-          color:${d.color ?? '#111'};
-          text-align:${d.align ?? 'left'};
-          font-weight:${d.bold ? 700 : 400};
-          line-height:${d.lineHeight ?? 1.35};
-          padding:${a.type === ANNOT.TEXT ? this.viewer.ptToPx(d.padding ?? 3) : 0}px;`;
-        inner.textContent = d.text ?? '';
-        node.appendChild(inner);
-
-        node.addEventListener('dblclick', (e) => {
-          e.stopPropagation();
-          this._editText(a, inner);
-        });
-        break;
-      }
-      default:
-        return null;
+    // 글상자는 두 번 눌러 바로 고칠 수 있게
+    const inner = node.querySelector('.annot__text');
+    if (inner) {
+      node.addEventListener('dblclick', (e) => {
+        e.stopPropagation();
+        this._editText(a, inner);
+      });
     }
 
     if (a.id === this.selectedId) {
@@ -332,55 +264,44 @@ export class AnnotationEditor {
     return node;
   }
 
-  _svgLine(a, rect) {
-    const d = a.data ?? {};
-    const svg = svgEl('svg', { width: rect.width, height: rect.height, style: 'overflow:visible' });
-    // PDF는 위로 갈수록 y가 커지고 화면은 반대다. w/h 부호에 따라 시작·끝 모서리가 달라진다.
-    const x1 = a.w >= 0 ? 0 : rect.width;
-    const x2 = a.w >= 0 ? rect.width : 0;
-    const y1 = a.h >= 0 ? rect.height : 0;
-    const y2 = a.h >= 0 ? 0 : rect.height;
-    const stroke = d.stroke ?? this.style.color;
-    const width = Math.max(1, this.viewer.ptToPx(d.lineWidth ?? 1.6));
+  /**
+   * 쪽 미리보기(썸네일)에도 넣은 표시를 그린다.
+   * 본문과 같은 buildAnnotVisual 을 쓰므로 모양이 어긋날 일이 없다.
+   */
+  renderThumbs() {
+    if (!this.viewer.thumbsEl) return;
 
-    svg.appendChild(svgEl('line', { x1, y1, x2, y2, stroke, 'stroke-width': width, 'stroke-linecap': 'round' }));
+    for (const [pageNo] of this.viewer.thumbViewports ?? []) {
+      const layer = this.viewer.thumbLayerOf(pageNo);
+      if (!layer) continue;
 
-    if (a.type === ANNOT.ARROW) {
-      const ang = Math.atan2(y2 - y1, x2 - x1);
-      const head = Math.max(7, width * 4);
-      for (const spread of [Math.PI * 0.82, -Math.PI * 0.82]) {
-        svg.appendChild(svgEl('line', {
-          x1: x2, y1: y2,
-          x2: x2 + head * Math.cos(ang + spread),
-          y2: y2 + head * Math.sin(ang + spread),
-          stroke, 'stroke-width': width, 'stroke-linecap': 'round',
-        }));
+      /*
+       * 썸네일 캔버스는 내부 픽셀(예: 132px)보다 작게(예: 82px) 줄여 표시된다.
+       * 좌표는 내부 픽셀 기준으로 계산하므로, 겹쳐 그리는 층을 통째로 줄여 맞춘다.
+       * 이렇게 해야 글자 크기·선 굵기까지 한 번에 따라 줄어든다.
+       */
+      const canvas = layer.parentElement?.querySelector('canvas');
+      if (!canvas?.width || !canvas.clientWidth) continue;
+      const shrink = canvas.clientWidth / canvas.width;
+      Object.assign(layer.style, {
+        width: `${canvas.width}px`,
+        height: `${canvas.height}px`,
+        transform: `scale(${shrink})`,
+        transformOrigin: '0 0',
+      });
+
+      layer.replaceChildren();
+      for (const a of this.items.filter((x) => x.page === pageNo)) {
+        const rect = this.viewer.toThumbRect(pageNo, a);
+        if (!rect) continue;
+        const node = buildAnnotVisual(a, rect, {
+          scale: this.viewer.thumbScaleOf(pageNo),
+          mapPoint: (x, y) => this.viewer.toThumbRect(pageNo, { x, y, w: 0, h: 0 }),
+          style: this.style,
+        });
+        if (node) layer.appendChild(node);
       }
     }
-    return svg;
-  }
-
-  _svgInk(a, rect) {
-    const d = a.data ?? {};
-    const pts = d.points ?? [];
-    const svg = svgEl('svg', { width: rect.width, height: rect.height, style: 'overflow:visible' });
-    if (pts.length < 2) return svg;
-
-    // 저장된 절대 PDF 좌표를 이 상자 안의 상대 화면 좌표로 옮긴다
-    const path = pts
-      .map(([px, py], i) => {
-        const p = this.viewer.toLayerRect(a.page, { x: px, y: py, w: 0, h: 0 });
-        return `${i === 0 ? 'M' : 'L'}${(p.left - rect.left).toFixed(1)},${(p.top - rect.top).toFixed(1)}`;
-      })
-      .join(' ');
-
-    svg.appendChild(svgEl('path', {
-      d: path, fill: 'none',
-      stroke: d.stroke ?? '#0d1a99',
-      'stroke-width': Math.max(1, this.viewer.ptToPx(d.lineWidth ?? 1.8)),
-      'stroke-linecap': 'round', 'stroke-linejoin': 'round',
-    }));
-    return svg;
   }
 
   /** 텍스트 상자를 그 자리에서 고친다 */
@@ -767,6 +688,146 @@ function normalize(a, b, type) {
 function svgEl(tag, attrs) {
   const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
   for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+  return node;
+}
+
+// ─────────────────────────────  표시 그리기 (본문·썸네일 공용)  ─────────────────────────────
+
+const FALLBACK_STYLE = { color: '#d32f2f', highlight: '#ffe957', textColor: '#111111' };
+
+/**
+ * 표시 하나를 화면 요소로 만든다. 손잡이·이벤트 같은 편집 기능은 붙이지 않는다.
+ *
+ * 본문과 썸네일이 같은 함수를 쓰게 해서 모양이 어긋나지 않도록 한다.
+ * 크기가 다를 뿐이므로 배율(scale)과 점 변환(mapPoint)만 다르게 넘긴다.
+ *
+ * @param a        표시 (PDF 좌표)
+ * @param rect     이 표시가 놓일 자리 {left, top, width, height}
+ * @param scale    pt → px 배율
+ * @param mapPoint PDF 좌표 한 점을 화면 좌표로 (손글씨 선에 쓰인다)
+ */
+export function buildAnnotVisual(a, rect, { scale, mapPoint, style = FALLBACK_STYLE }) {
+  const px = (pt) => pt * scale;
+  const d = a.data ?? {};
+
+  const node = document.createElement('div');
+  node.className = 'annot';
+  node.dataset.type = a.type;
+  Object.assign(node.style, {
+    left: `${rect.left}px`,
+    top: `${rect.top}px`,
+    width: `${rect.width}px`,
+    height: `${rect.height}px`,
+  });
+
+  // 회전은 화면에서도 가운데를 축으로 돌린다 (draw.js 가 PDF에 그릴 때와 같은 기준)
+  if (a.rotation) {
+    node.style.transform = `rotate(${a.rotation}deg)`;
+    node.style.transformOrigin = '50% 50%';
+  }
+
+  switch (a.type) {
+    case ANNOT.HIGHLIGHT:
+      node.style.background = d.color ?? style.highlight;
+      node.style.opacity = d.opacity ?? 0.35;
+      node.style.mixBlendMode = 'multiply';
+      break;
+
+    case ANNOT.RECT:
+      node.style.border = `${px(d.lineWidth ?? 1.6)}px solid ${d.stroke ?? style.color}`;
+      if (d.fill) { node.style.background = d.fill; node.style.opacity = d.fillOpacity ?? 0.25; }
+      break;
+
+    case ANNOT.ELLIPSE:
+      node.style.border = `${px(d.lineWidth ?? 1.6)}px solid ${d.stroke ?? style.color}`;
+      node.style.borderRadius = '50%';
+      if (d.fill) { node.style.background = d.fill; node.style.opacity = d.fillOpacity ?? 0.25; }
+      break;
+
+    case ANNOT.LINE:
+    case ANNOT.ARROW: {
+      const svg = svgEl('svg', { width: rect.width, height: rect.height, style: 'overflow:visible' });
+      // PDF는 위로 갈수록 y가 커지고 화면은 반대다. w/h 부호에 따라 시작·끝 모서리가 달라진다.
+      const x1 = a.w >= 0 ? 0 : rect.width;
+      const x2 = a.w >= 0 ? rect.width : 0;
+      const y1 = a.h >= 0 ? rect.height : 0;
+      const y2 = a.h >= 0 ? 0 : rect.height;
+      const stroke = d.stroke ?? style.color;
+      const width = Math.max(0.5, px(d.lineWidth ?? 1.6));
+
+      svg.appendChild(svgEl('line', { x1, y1, x2, y2, stroke, 'stroke-width': width, 'stroke-linecap': 'round' }));
+
+      if (a.type === ANNOT.ARROW) {
+        const ang = Math.atan2(y2 - y1, x2 - x1);
+        const head = Math.max(4, width * 4);
+        for (const spread of [Math.PI * 0.82, -Math.PI * 0.82]) {
+          svg.appendChild(svgEl('line', {
+            x1: x2, y1: y2,
+            x2: x2 + head * Math.cos(ang + spread),
+            y2: y2 + head * Math.sin(ang + spread),
+            stroke, 'stroke-width': width, 'stroke-linecap': 'round',
+          }));
+        }
+      }
+      node.appendChild(svg);
+      break;
+    }
+
+    case ANNOT.INK: {
+      const pts = d.points ?? [];
+      const svg = svgEl('svg', { width: rect.width, height: rect.height, style: 'overflow:visible' });
+      if (pts.length >= 2 && mapPoint) {
+        // 저장된 절대 PDF 좌표를 이 상자 안의 상대 화면 좌표로 옮긴다
+        const path = pts.map(([ptx, pty], i) => {
+          const p = mapPoint(ptx, pty);
+          return `${i === 0 ? 'M' : 'L'}${(p.left - rect.left).toFixed(1)},${(p.top - rect.top).toFixed(1)}`;
+        }).join(' ');
+        svg.appendChild(svgEl('path', {
+          d: path, fill: 'none',
+          stroke: d.stroke ?? '#0d1a99',
+          'stroke-width': Math.max(0.5, px(d.lineWidth ?? 1.8)),
+          'stroke-linecap': 'round', 'stroke-linejoin': 'round',
+        }));
+      }
+      node.appendChild(svg);
+      break;
+    }
+
+    case ANNOT.IMAGE:
+    case ANNOT.SIGN:
+    case ANNOT.STAMP: {
+      const img = document.createElement('img');
+      img.className = 'annot__img';
+      img.src = d.dataUrl ?? d.src ?? '';
+      img.alt = a.type === ANNOT.STAMP ? '도장' : a.type === ANNOT.SIGN ? '서명' : '이미지';
+      img.draggable = false;
+      node.appendChild(img);
+      break;
+    }
+
+    case ANNOT.TEXTEDIT:
+    case ANNOT.TEXT: {
+      if (a.type === ANNOT.TEXTEDIT) node.style.background = d.bg ?? '#ffffff';
+      else if (d.boxFill) node.style.background = d.boxFill;
+
+      const inner = document.createElement('div');
+      inner.className = 'annot__text';
+      inner.style.cssText = `
+        font-size:${px(d.size ?? 12)}px;
+        color:${d.color ?? style.textColor};
+        text-align:${d.align ?? 'left'};
+        font-weight:${d.bold ? 700 : 400};
+        line-height:${d.lineHeight ?? 1.35};
+        padding:${a.type === ANNOT.TEXT ? px(d.padding ?? 3) : 0}px;`;
+      inner.textContent = d.text ?? '';
+      node.appendChild(inner);
+      break;
+    }
+
+    default:
+      return null; // 모르는 종류는 그리지 않는다 (구버전 데이터 대비)
+  }
+
   return node;
 }
 

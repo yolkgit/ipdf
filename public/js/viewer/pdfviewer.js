@@ -24,23 +24,28 @@ const ZOOM_MIN = 0.2;
 const ZOOM_MAX = 6;
 
 export class PdfViewer {
-  constructor(stage, { thumbs = null, onPageChange, onScaleChange, onRendered } = {}) {
+  constructor(stage, { thumbs = null, onPageChange, onScaleChange, onRendered, onThumbRendered, onLayoutChange } = {}) {
     this.stage = stage;
     this.thumbsEl = thumbs;
     this.onPageChange = onPageChange;
     this.onScaleChange = onScaleChange;
     this.onRendered = onRendered;
+    this.onThumbRendered = onThumbRendered;
+    this.onLayoutChange = onLayoutChange;
 
     this.pdf = null;
     this.pageCount = 0;
     this.scale = 1;
     this.zoomMode = 'fit-width'; // fit-width | fit-page | number
     this.rotation = 0; // 화면에서만 도는 각도 (원본은 그대로)
+    this.layoutMode = 'continuous'; // continuous | single | facing
     this.currentPage = 1;
     this.showText = true;
 
     /** @type {Map<number, {wrap:HTMLElement, canvas:HTMLCanvasElement, viewport:any, task:any, textDone:boolean}>} */
     this.pages = new Map();
+    /** 썸네일의 좌표계 — 넣은 표시를 겹쳐 그릴 때 쓴다 */
+    this.thumbViewports = new Map();
     this._destroyed = false;
     this._renderQueue = new Set();
   }
@@ -74,6 +79,7 @@ export class PdfViewer {
     this._io?.disconnect();
     for (const p of this.pages.values()) p.task?.cancel();
     this.pages.clear();
+    this.thumbViewports.clear();
     this._proxies?.clear();
     this._renderQueue.clear();
     this.loadingTask?.destroy?.();
@@ -155,14 +161,35 @@ export class PdfViewer {
       entry.canvas.style.height = `${Math.floor(viewport.height)}px`;
 
       keep.set(n, entry);
-      frag.appendChild(entry.wrap);
+
+      // 두 장씩 보기는 짝을 지어 한 줄에 넣는다
+      if (this.layoutMode === 'facing') {
+        if (n % 2 === 1) {
+          const row = document.createElement('div');
+          row.className = 'pagerow';
+          frag.appendChild(row);
+        }
+        frag.lastChild.appendChild(entry.wrap);
+      } else {
+        frag.appendChild(entry.wrap);
+      }
     }
 
     this.pages = keep;
+    this.stage.dataset.layout = this.layoutMode;
     this.stage.replaceChildren(frag);
+    this._applySingleVisibility();
     this._observeVisible();
     // IntersectionObserver 만 믿지 않는다 — 첫 화면이 빈 채로 남는 일이 없도록 직접 한 번 그린다
     this._renderVisibleNow();
+  }
+
+  /** 한 장씩 보기에서는 지금 쪽만 남기고 감춘다 */
+  _applySingleVisibility() {
+    const single = this.layoutMode === 'single';
+    for (const [n, entry] of this.pages) {
+      entry.wrap.hidden = single && n !== this.currentPage;
+    }
   }
 
   /** 지금 화면에 걸쳐 있는 페이지를 즉시 그린다 */
@@ -197,6 +224,22 @@ export class PdfViewer {
     if (this.thumbsEl) this._renderThumbs(); // 썸네일도 같은 각도로 다시 그린다
   }
 
+  /**
+   * 페이지를 늘어놓는 방식.
+   *   continuous 죽 이어서 (기본)
+   *   single     한 번에 한 장만
+   *   facing     책처럼 두 장씩 나란히
+   */
+  async setLayoutMode(mode) {
+    if (!['continuous', 'single', 'facing'].includes(mode) || mode === this.layoutMode) return;
+    const keep = this.currentPage;
+    this.layoutMode = mode;
+    this.stage.dataset.layout = mode;
+    await this.layout();
+    this.goToPage(keep, { smooth: false });
+    this.onLayoutChange?.(mode);
+  }
+
   toggleTextLayer(on = !this.showText) {
     this.showText = on;
     for (const p of this.pages.values()) {
@@ -205,9 +248,30 @@ export class PdfViewer {
   }
 
   goToPage(n, { smooth = true } = {}) {
-    const entry = this.pages.get(clamp(Math.round(n), 1, this.pageCount));
+    const page = clamp(Math.round(n), 1, this.pageCount);
+    const entry = this.pages.get(page);
     if (!entry) return;
+
+    // 한 장씩 보기는 스크롤이 아니라 보이는 쪽을 갈아 끼운다
+    if (this.layoutMode === 'single') {
+      if (page !== this.currentPage) {
+        this.currentPage = page;
+        this._applySingleVisibility();
+        this._highlightThumb(page);
+        this.onPageChange?.(page);
+      }
+      this.stage.scrollTo({ top: 0, behavior: 'auto' });
+      this._renderVisibleNow();
+      return;
+    }
+
     this.stage.scrollTo({ top: entry.wrap.offsetTop - 12, behavior: smooth ? 'smooth' : 'auto' });
+  }
+
+  /** 앞뒤 쪽으로 (한 장씩·두 장씩 보기에서 쓴다) */
+  step(delta) {
+    const jump = this.layoutMode === 'facing' ? 2 : 1;
+    this.goToPage(this.currentPage + delta * jump);
   }
 
   // ─────────────────────────────  실제 렌더  ─────────────────────────────
@@ -352,6 +416,34 @@ export class PdfViewer {
     return this.pages.get(pageNo)?.wrap.querySelector('.annotLayer') ?? null;
   }
 
+  // ─────────────────────────────  썸네일 좌표  ─────────────────────────────
+
+  thumbLayerOf(pageNo) {
+    return this.thumbsEl?.querySelector(`[data-thumb="${pageNo}"] .thumb__overlay`) ?? null;
+  }
+
+  /** 썸네일의 pt → px 배율 */
+  thumbScaleOf(pageNo) {
+    return this.thumbViewports.get(pageNo)?.scale ?? 0;
+  }
+
+  /** PDF 사각형 → 썸네일 안의 CSS 위치 (toLayerRect 의 썸네일판) */
+  toThumbRect(pageNo, { x, y, w, h }) {
+    const vp = this.thumbViewports.get(pageNo);
+    if (!vp) return null;
+    const corners = [
+      vp.convertToViewportPoint(x, y),
+      vp.convertToViewportPoint(x + w, y),
+      vp.convertToViewportPoint(x, y + h),
+      vp.convertToViewportPoint(x + w, y + h),
+    ];
+    const xs = corners.map((c) => c[0]);
+    const ys = corners.map((c) => c[1]);
+    const left = Math.min(...xs);
+    const top = Math.min(...ys);
+    return { left, top, width: Math.max(...xs) - left, height: Math.max(...ys) - top };
+  }
+
   // ─────────────────────────────  스크롤 / 제스처  ─────────────────────────────
 
   _wireScroll() {
@@ -361,6 +453,9 @@ export class PdfViewer {
       ticking = true;
       requestAnimationFrame(() => {
         ticking = false;
+        // 한 장씩 보기에서는 스크롤이 쪽을 바꾸지 않는다 (goToPage 가 정한다)
+        if (this.layoutMode === 'single') return this._renderVisibleNow();
+
         const mid = this.stage.scrollTop + this.stage.clientHeight / 3;
         let best = 1;
         for (const [n, p] of this.pages) {
@@ -415,13 +510,15 @@ export class PdfViewer {
   async _renderThumbs() {
     if (!this.thumbsEl) return;
     this.thumbsEl.replaceChildren();
+    this.thumbViewports.clear(); // 쪽수나 각도가 달라졌을 수 있다
 
     for (let n = 1; n <= this.pageCount; n++) {
       // 고르기·끌어놓기 같은 조작은 PagePanel 이 맡는다. 여기서는 그리기만 한다.
       const div = document.createElement('div');
       div.className = 'thumb';
       div.dataset.thumb = n;
-      div.innerHTML = `<canvas></canvas><span class="thumb__no">${n}</span>`;
+      // 넣은 표시는 annotLayer 처럼 캔버스 위에 덧그린다 (editor 가 채운다)
+      div.innerHTML = `<canvas></canvas><div class="thumb__overlay"></div><span class="thumb__no">${n}</span>`;
       this.thumbsEl.appendChild(div);
     }
     this._highlightThumb(this.currentPage);
@@ -439,7 +536,10 @@ export class PdfViewer {
         if (!canvas) continue;
         canvas.width = Math.floor(thumbVp.width);
         canvas.height = Math.floor(thumbVp.height);
+        // 표시를 겹쳐 그리려면 썸네일의 좌표계를 알아야 한다
+        this.thumbViewports.set(n, thumbVp);
         await page.render({ canvasContext: canvas.getContext('2d', { alpha: false }), viewport: thumbVp }).promise;
+        this.onThumbRendered?.(n);
       } catch { /* 썸네일 실패는 무시 */ }
       await new Promise((r) => setTimeout(r, 0));
     }

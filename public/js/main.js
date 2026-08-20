@@ -154,13 +154,17 @@ async function mountEditor() {
       <div class="stage" data-stage></div>
     </div>`;
   $('[data-toolbar-slot]').innerHTML = toolbarHtml();
-  $('[data-editor-only]').hidden = false;
+  // ⚠ data-editor-only 는 여러 곳에 있다. $ 로 첫 하나만 켜면
+  // 상태 막대(확대축소·쪽수)가 통째로 숨은 채로 남는다.
+  $$('[data-editor-only]').forEach((n) => { n.hidden = false; });
 
   const stage = $('[data-stage]');
   viewer = new PdfViewer(stage, {
     onPageChange: updateStatus,
     onScaleChange: updateStatus,
     onRendered: () => editor?.renderAll(),
+    // 썸네일이 한 장 그려질 때마다 그 쪽의 표시도 얹는다
+    onThumbRendered: () => editor?.renderThumbs(),
   });
 
   // 쪽 패널이 썸네일 목록을 감싸고, 뷰어는 그 안에 그린다
@@ -199,6 +203,7 @@ async function mountEditor() {
         pagePanel?.clearSelection();
       }
       editor.setAnnotations(state.items);
+      editor.renderThumbs(); // 되돌린 결과가 쪽 미리보기에도 반영되도록
       updateStatus();
     },
   });
@@ -227,6 +232,7 @@ async function mountEditor() {
 /** 편집이 일어날 때마다 — 실행취소에 기록하고 상태를 갱신한다 */
 function onEdit() {
   history?.commit();
+  editor?.renderThumbs(); // 쪽 미리보기에도 바로 반영
   updateStatus();
 }
 
@@ -507,6 +513,8 @@ function wireChrome() {
         case 'fit-width': await viewer?.setZoom('fit-width').then(() => editor.renderAll()); break;
         case 'fit-page': await viewer?.setZoom('fit-page').then(() => editor.renderAll()); break;
         case 'rotate-view': await viewer?.rotateView(90).then(() => editor.renderAll()); break;
+        case 'prev-page': viewer?.step(-1); break;
+        case 'next-page': viewer?.step(1); break;
         case 'find': await findInDoc(); break;
         case 'new-from-images': await newFromImages(); break;
         case 'toggle-thumbs': $('.docarea')?.classList.toggle('is-thumbs-hidden'); break;
@@ -516,6 +524,35 @@ function wireChrome() {
       toastError(err);
     }
   });
+
+  // 나열 방식 단추
+  document.addEventListener('click', async (e) => {
+    const mode = e.target.closest('[data-layout-mode]')?.dataset.layoutMode;
+    if (!mode || !viewer) return;
+    await viewer.setLayoutMode(mode);
+    editor?.renderAll();
+    updateStatus();
+  });
+
+  // 배율 고르기
+  $('[data-zoom-select]').addEventListener('change', async (e) => {
+    if (!viewer) return;
+    const v = e.target.value;
+    await viewer.setZoom(v === 'fit-width' || v === 'fit-page' ? v : Number(v));
+    editor?.renderAll();
+    updateStatus();
+  });
+
+  // 쪽 번호 직접 입력
+  $('[data-page-input]').addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || !viewer) return;
+    e.preventDefault();
+    const n = Number(e.target.value.replace(/[^\d]/g, ''));
+    if (n >= 1 && n <= viewer.pageCount) viewer.goToPage(n);
+    else updateStatus(); // 잘못 적었으면 원래 번호로 되돌린다
+    e.target.blur();
+  });
+  $('[data-page-input]').addEventListener('focus', (e) => e.target.select());
 
   // 창 밖에서 PDF를 끌어다 놓기
   document.addEventListener('dragover', (e) => {
@@ -541,6 +578,17 @@ function wireChrome() {
 }
 
 function wireShortcuts() {
+  // 쪽 넘기기 — 한 장씩 보기에서 특히 쓸모 있다
+  document.addEventListener('keydown', (e) => {
+    if (!viewer || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.target.matches('input, textarea, select') || e.target.isContentEditable) return;
+
+    if (e.key === 'PageDown') { e.preventDefault(); viewer.step(1); }
+    if (e.key === 'PageUp') { e.preventDefault(); viewer.step(-1); }
+    if (e.key === 'Home') { e.preventDefault(); viewer.goToPage(1); }
+    if (e.key === 'End') { e.preventDefault(); viewer.goToPage(viewer.pageCount); }
+  });
+
   document.addEventListener('keydown', (e) => {
     const mod = e.ctrlKey || e.metaKey;
     if (!mod) return;
@@ -641,7 +689,7 @@ function selectionInfo() {
 
 function updateStatus() {
   const open = !!doc.bytes;
-  $('[data-editor-only]').hidden = !open;
+  $$('[data-editor-only]').forEach((n) => { n.hidden = !open; });
 
   $('[data-filename]').textContent = open ? doc.name : '';
   $('[data-dirty]').hidden = !isDirty();
@@ -654,8 +702,27 @@ function updateStatus() {
     return;
   }
 
-  $('[data-pageinfo]').textContent = `${viewer.currentPage} / ${viewer.pageCount}쪽`;
-  $('[data-zoom]').textContent = `${Math.round(viewer.scale * 100)}%`;
+  const pageInput = $('[data-page-input]');
+  if (document.activeElement !== pageInput) pageInput.value = viewer.currentPage;
+  $('[data-pageinfo]').textContent = `/ ${viewer.pageCount}`;
+
+  // 배율 고르개 — 딱 맞는 항목이 없으면 실제 % 를 보여 준다
+  const zoomSel = $('[data-zoom-select]');
+  const percent = `${Math.round(viewer.scale * 100)}%`;
+  if (typeof viewer.zoomMode === 'string') {
+    zoomSel.value = viewer.zoomMode;
+  } else if ([...zoomSel.options].some((o) => o.value === String(viewer.zoomMode))) {
+    zoomSel.value = String(viewer.zoomMode);
+  } else {
+    const custom = zoomSel.querySelector('option[value="custom"]');
+    custom.textContent = percent;
+    custom.hidden = false;
+    zoomSel.value = 'custom';
+  }
+  zoomSel.title = `배율 ${percent}`;
+
+  $$('[data-layout-mode]').forEach((b) =>
+    b.classList.toggle('is-active', b.dataset.layoutMode === viewer.layoutMode));
 
   const selected = selectionInfo();
   $('[data-status-msg]').textContent = selected
@@ -671,7 +738,7 @@ function resetDoc() {
   pagePanel?.destroy();
   viewer = editor = textEdit = history = pagePanel = null;
   Object.assign(doc, { bytes: null, handle: null, name: '', size: 0, savedState: null });
-  $('[data-editor-only]').hidden = true;
+  $$('[data-editor-only]').forEach((n) => { n.hidden = true; });
   $('[data-toolbar-slot]').innerHTML = '';
 }
 

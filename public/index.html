@@ -86,14 +86,44 @@
   <!-- 상태 막대 -->
   <footer class="statusbar" data-editor-only hidden>
     <button class="icon-btn" data-act="toggle-thumbs" title="쪽 미리보기 켜기/끄기">▤</button>
-    <span data-pageinfo></span>
+
+    <span class="statusbar__group" title="쪽 넘기기">
+      <button class="icon-btn" data-act="prev-page" title="이전 쪽 (PageUp)">‹</button>
+      <input class="statusbar__page" data-page-input type="text" inputmode="numeric" size="3" title="쪽 번호를 적고 Enter">
+      <span data-pageinfo class="statusbar__total"></span>
+      <button class="icon-btn" data-act="next-page" title="다음 쪽 (PageDown)">›</button>
+    </span>
+
     <span class="statusbar__sep"></span>
-    <button class="icon-btn" data-act="zoom-out" title="축소 (Ctrl+-)">－</button>
-    <span data-zoom>100%</span>
-    <button class="icon-btn" data-act="zoom-in" title="확대 (Ctrl++)">＋</button>
-    <button class="btn btn--sm" data-act="fit-width" title="너비 맞춤 (Ctrl+0)">↔ 너비</button>
-    <button class="btn btn--sm" data-act="fit-page" title="한 쪽 전체 보기">⊡ 전체</button>
-    <button class="btn btn--sm" data-act="rotate-view" title="화면만 돌려 봅니다 (원본은 그대로)">⟳ 보기 회전</button>
+
+    <span class="statusbar__group" title="확대 / 축소">
+      <button class="icon-btn" data-act="zoom-out" title="축소 (Ctrl+-)">－</button>
+      <select class="statusbar__zoom" data-zoom-select title="배율">
+        <option value="fit-width">너비 맞춤</option>
+        <option value="fit-page">전체 보기</option>
+        <option value="0.5">50%</option>
+        <option value="0.75">75%</option>
+        <option value="1">100%</option>
+        <option value="1.25">125%</option>
+        <option value="1.5">150%</option>
+        <option value="2">200%</option>
+        <option value="3">300%</option>
+        <option value="4">400%</option>
+        <option value="custom" hidden>—</option>
+      </select>
+      <button class="icon-btn" data-act="zoom-in" title="확대 (Ctrl++)">＋</button>
+    </span>
+
+    <span class="statusbar__sep"></span>
+
+    <span class="statusbar__group" title="페이지 나열 방식">
+      <button class="icon-btn" data-layout-mode="continuous" title="이어서 보기">▤</button>
+      <button class="icon-btn" data-layout-mode="single" title="한 장씩 보기">▢</button>
+      <button class="icon-btn" data-layout-mode="facing" title="두 장씩 보기">▥</button>
+    </span>
+
+    <button class="icon-btn" data-act="rotate-view" title="화면만 돌려 봅니다 (원본은 그대로)">⟳</button>
+
     <span class="filebar__spacer"></span>
     <span class="statusbar__msg" data-status-msg></span>
   </footer>
