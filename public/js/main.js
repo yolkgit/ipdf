@@ -558,7 +558,8 @@ function selectionInfo() {
   const w = ptToMm(Math.abs(a.w)).toFixed(0);
   const h = ptToMm(Math.abs(a.h)).toFixed(0);
   const label = a.data?.name || ANNOT_LABEL[a.type] || '표시';
-  return `${label} · ${w} × ${h}mm`;
+  const turn = a.rotation ? ` · ${Math.round(a.rotation)}°` : '';
+  return `${label} · ${w} × ${h}mm${turn}`;
 }
 
 function updateStatus() {

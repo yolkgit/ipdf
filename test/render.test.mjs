@@ -245,6 +245,84 @@ test('서명·도장 이미지가 여러 개 찍힌다', async () => {
   assert.notEqual(colorAt(도장A), colorAt(도장B), '두 도장이 같은 그림으로 찍혔다');
 });
 
+test('회전 — 모든 종류가 가운데를 축으로 같은 방향으로 돈다', async () => {
+  // pdf-lib 은 이미지·사각형·글자를 좌하단 기준으로 돌린다. 사람은 가운데 기준을 기대하므로
+  // draw.js 가 자리를 보정한다. 보정이 틀어지면 화면에서 본 위치와 저장 결과가 어긋난다.
+  const BOX = { x: 150, y: 170, w: 100, h: 60 };
+  const CENTER = { x: BOX.x + BOX.w / 2, y: BOX.y + BOX.h / 2 };
+  const DEG = 30;
+
+  const png = (() => {
+    const c = createCanvas(100, 60);
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#c0271c';
+    ctx.fillRect(0, 0, 25, 15); // 왼쪽 위 구석만 칠해 방향을 알아본다
+    return c.toBuffer('image/png');
+  })();
+
+  /** 잉크의 무게중심 (PDF 좌표) */
+  const inkCenter = async (annots) => {
+    const text = sanitizeText(annots.map((a) => a.data?.text ?? '').join(''));
+    const doc = await PDFDocument.create();
+    doc.registerFontkit(fontkit);
+    const font = text.trim()
+      ? await doc.embedFont(await subsetFont(fullFont, ` ${text}`), { subset: false })
+      : null;
+    const page = doc.addPage(A4);
+    for (const a of annots) {
+      await drawAnnotation(page, a, { font, embedImage: async () => doc.embedPng(png) });
+    }
+    const pdf = await getDocument({ data: new Uint8Array(await doc.save()), useSystemFonts: false }).promise;
+    const vp = (await pdf.getPage(1)).getViewport({ scale: SCALE });
+    const cv = createCanvas(Math.ceil(vp.width), Math.ceil(vp.height));
+    const ctx = cv.getContext('2d');
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, cv.width, cv.height);
+    await (await pdf.getPage(1)).render({ canvasContext: ctx, viewport: vp }).promise;
+    const d = ctx.getImageData(0, 0, cv.width, cv.height).data;
+
+    let sx = 0, sy = 0, n = 0;
+    for (let py = 0; py < cv.height; py++) {
+      for (let px = 0; px < cv.width; px++) {
+        const i = (py * cv.width + px) * 4;
+        if (d[i] < 240 || d[i + 1] < 240 || d[i + 2] < 240) { sx += px; sy += py; n++; }
+      }
+    }
+    assert.ok(n > 0, '잉크가 하나도 없다');
+    return { x: sx / n / SCALE, y: (cv.height - sy / n) / SCALE };
+  };
+
+  const CASES = {
+    이미지: (deg) => [{ page: 1, type: 'stamp', ...BOX, rotation: deg, z: 0, data: { dataUrl: 'x' } }],
+    텍스트: (deg) => [{ page: 1, type: 'text', ...BOX, rotation: deg, z: 0,
+      data: { text: '■', size: 20, color: '#c0271c', padding: 0 } }],
+    손글씨: (deg) => [{ page: 1, type: 'ink', ...BOX, rotation: deg, z: 0,
+      data: { stroke: '#c0271c', lineWidth: 6,
+        points: [[BOX.x + 8, BOX.y + BOX.h - 8], [BOX.x + 28, BOX.y + BOX.h - 8]] } }],
+    형광펜: (deg) => [{ page: 1, type: 'highlight', ...BOX, rotation: deg, z: 0,
+      data: { color: '#ffe957', opacity: 1 } }],
+    타원: (deg) => [{ page: 1, type: 'ellipse', ...BOX, rotation: deg, z: 0,
+      data: { stroke: '#c0271c', lineWidth: 3 } }],
+  };
+
+  for (const [name, build] of Object.entries(CASES)) {
+    const at0 = await inkCenter(build(0));
+    const turned = await inkCenter(build(DEG));
+
+    // 0°일 때의 위치를 가운데 축으로 "화면 시계방향" DEG 만큼 돌린 예상값
+    const rad = (-DEG * Math.PI) / 180; // 화면 시계 → PDF 반시계
+    const dx = at0.x - CENTER.x;
+    const dy = at0.y - CENTER.y;
+    const want = {
+      x: CENTER.x + dx * Math.cos(rad) - dy * Math.sin(rad),
+      y: CENTER.y + dx * Math.sin(rad) + dy * Math.cos(rad),
+    };
+    const off = Math.hypot(turned.x - want.x, turned.y - want.y);
+    assert.ok(off < 3, `${name}: 회전 결과가 ${off.toFixed(1)}pt 어긋났다 ` +
+      `(예상 ${want.x.toFixed(0)},${want.y.toFixed(0)} / 실제 ${turned.x.toFixed(0)},${turned.y.toFixed(0)})`);
+  }
+});
+
 test('도장 크기(mm)가 PDF 단위(pt)로 정확히 환산된다', async () => {
   const { DEFAULT_WIDTH_MM, MAX_WIDTH_MM, MIN_WIDTH_MM, clampWidthMm, mmToPt, ptToMm, widthMmOf } =
     await import('../public/js/stamplib.js');

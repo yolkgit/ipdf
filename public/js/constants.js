@@ -35,6 +35,17 @@ export const ANNOT_LABEL = {
 /** 이미지 계열 — 저장할 때 그림으로 처리한다 */
 export const IMAGE_TYPES = new Set([ANNOT.IMAGE, ANNOT.SIGN, ANNOT.STAMP]);
 
+/**
+ * 회전할 수 있는 것.
+ * 선·화살표는 양 끝점이 곧 방향이라 회전 손잡이 대신 끝을 옮겨 각도를 바꾼다.
+ */
+export const ROTATABLE = new Set([
+  ANNOT.IMAGE, ANNOT.SIGN, ANNOT.STAMP,
+  ANNOT.TEXT, ANNOT.TEXTEDIT,
+  ANNOT.RECT, ANNOT.ELLIPSE, ANNOT.HIGHLIGHT,
+  ANNOT.INK,
+]);
+
 /** 글자가 들어가는 것 — 폰트 서브셋에 넣을 글자를 여기서 모은다 */
 export const TEXT_TYPES = new Set([ANNOT.TEXT, ANNOT.TEXTEDIT]);
 

@@ -5,7 +5,7 @@
  * 저장할 때 한 번에 굽는다(editor/export.js). 그래서 실행 취소가 자유롭고,
  * 저장하기 전까지는 원본이 그대로 남는다.
  */
-import { ANNOT, IMAGE_TYPES, MAX_IMAGE_BYTES } from '../constants.js';
+import { ANNOT, IMAGE_TYPES, MAX_IMAGE_BYTES, ROTATABLE } from '../constants.js';
 import { pickFile } from '../files.js';
 import { mmToPt, widthMmOf } from '../stamplib.js';
 
@@ -230,6 +230,12 @@ export class AnnotationEditor {
     node.style.pointerEvents = 'auto';
     if (a.id === this.selectedId) node.classList.add('is-selected');
 
+    // 회전은 화면에서도 가운데를 축으로 돌린다 (draw.js 가 PDF에 그릴 때와 같은 기준)
+    if (a.rotation) {
+      node.style.transform = `rotate(${a.rotation}deg)`;
+      node.style.transformOrigin = '50% 50%';
+    }
+
     const d = a.data ?? {};
 
     switch (a.type) {
@@ -303,6 +309,15 @@ export class AnnotationEditor {
       handle.className = 'annot__handle annot__handle--se';
       handle.dataset.resize = '1';
       node.appendChild(handle);
+
+      if (ROTATABLE.has(a.type)) {
+        const rot = document.createElement('div');
+        rot.className = 'annot__rotate';
+        rot.dataset.rotate = '1';
+        rot.title = '끌어서 회전 (Shift: 15°씩)';
+        rot.textContent = '⟳';
+        node.appendChild(rot);
+      }
 
       const del = document.createElement('button');
       del.className = 'annot__del';
@@ -418,8 +433,10 @@ export class AnnotationEditor {
      *     이걸 안 하면 도장을 눌러도 그 위에 또 찍히기만 한다)
      * 사각형·형광펜처럼 끌어서 그리는 도구는 기존 표시 위에 겹쳐 그릴 일이 있으므로 그대로 둔다.
      */
+    const onRotate = !!e.target.dataset.rotate;
     const hitIsStamp = STAMP_TOOLS.has(hit?.dataset.type);
-    const preferMove = !this.tool || onHandle || isSelected || (STAMP_TOOLS.has(this.tool) && hitIsStamp);
+    const preferMove =
+      !this.tool || onHandle || onRotate || isSelected || (STAMP_TOOLS.has(this.tool) && hitIsStamp);
 
     if (hit && preferMove) {
       const a = this.items.find((x) => x.id === Number(hit.dataset.id));
@@ -427,7 +444,8 @@ export class AnnotationEditor {
       this.select(a.id);
       if (document.activeElement?.isContentEditable) return;
       e.preventDefault();
-      this._beginDrag(e, a, onHandle ? 'resize' : 'move');
+      if (onRotate) this._beginRotate(e, a);
+      else this._beginDrag(e, a, onHandle ? 'resize' : 'move');
       return;
     }
 
@@ -464,19 +482,27 @@ export class AnnotationEditor {
         a.y = before.y + dy;
         if (before.points) a.data.points = before.points.map(([px, py]) => [px + dx, py + dy]);
       } else {
-        // 오른쪽-아래 손잡이: 화면 아래로 끌면 PDF y는 줄어든다
-        a.w = Math.max(HANDLE_MIN, before.w + dx);
-        a.h = Math.max(HANDLE_MIN, before.h - dy);
-        a.y = before.y + Math.min(dy, before.h - HANDLE_MIN);
+        // 돌아가 있으면 끈 거리를 상자의 국소 좌표로 되돌려야 손잡이가 손을 따라온다
+        const rad = toPdfRad(a.rotation);
+        const [ldx, ldy] = rotateVec(dx, dy, -rad);
+
+        // 오른쪽-아래 손잡이: 화면 아래로 끌면 상자 국소 y는 줄어든다
+        let w = Math.max(HANDLE_MIN, before.w + ldx);
+        let h = Math.max(HANDLE_MIN, before.h - ldy);
 
         // 도장·서명·이미지는 원본 비율을 지킨다 (찌그러지면 보기 흉하다).
         // Shift 를 누르고 있으면 자유롭게 늘린다.
-        const keepRatio = IMAGE_TYPES.has(a.type) && !ev.shiftKey && before.w && before.h;
-        if (keepRatio) {
-          const ratio = before.h / before.w;
-          a.h = Math.max(HANDLE_MIN, a.w * ratio);
-          a.y = before.y + before.h - a.h;
+        if (IMAGE_TYPES.has(a.type) && !ev.shiftKey && before.w && before.h) {
+          h = Math.max(HANDLE_MIN, w * (before.h / before.w));
         }
+
+        // 왼쪽-위 모서리는 제자리에 두고 크기만 바뀌게 한다 (회전 중에도 자연스럽도록)
+        const anchor = cornerOf(before, a.rotation, -1, +1);
+        const c = rotateVec(-w / 2, +h / 2, rad);
+        a.w = w;
+        a.h = h;
+        a.x = anchor.x - c[0] - w / 2;
+        a.y = anchor.y - c[1] - h / 2;
       }
       this.renderPage(a.page);
       this.onSelect?.(a); // 끄는 동안에도 크기를 보여 주기 위해
@@ -491,6 +517,41 @@ export class AnnotationEditor {
 
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up, { once: true });
+  }
+
+  /**
+   * 회전 — 가운데를 축으로, 포인터가 가리키는 방향을 따라간다.
+   * Shift 를 누르면 15°씩 딱딱 맞춰진다.
+   */
+  _beginRotate(e, a) {
+    const center = this._centerOnScreen(a);
+    const startAngle = Math.atan2(e.clientY - center.y, e.clientX - center.x);
+    const base = a.rotation ?? 0;
+
+    const move = (ev) => {
+      const now = Math.atan2(ev.clientY - center.y, ev.clientX - center.x);
+      // 화면은 y축이 아래로 향하므로 각도가 시계방향으로 늘어난다 — 저장하는 각도와 같은 방향
+      let deg = base + ((now - startAngle) * 180) / Math.PI;
+      if (ev.shiftKey) deg = Math.round(deg / 15) * 15;
+      a.rotation = Math.round(((deg % 360) + 360) % 360);
+      this.renderPage(a.page);
+      this.onSelect?.(a);
+    };
+
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      this._changed();
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up, { once: true });
+  }
+
+  /** 표시의 가운데가 화면(뷰포트) 어디인지 */
+  _centerOnScreen(a) {
+    const layer = this.viewer.layerOf(a.page);
+    const box = layer.getBoundingClientRect();
+    const rect = this.viewer.toLayerRect(a.page, a);
+    return { x: box.left + rect.left + rect.width / 2, y: box.top + rect.top + rect.height / 2 };
   }
 
   _beginCreate(e, pageNo, start) {
@@ -710,6 +771,28 @@ function svgEl(tag, attrs) {
 }
 
 const round = (v) => Math.round((Number(v) || 0) * 100) / 100;
+
+// ─────────────────────────────  회전 계산  ─────────────────────────────
+// 화면 각도(시계, °) ↔ PDF 각도(반시계, 라디안). draw.js 와 같은 약속을 쓴다.
+
+const toPdfRad = (deg) => (-(Number(deg) || 0) * Math.PI) / 180;
+
+/** 벡터를 rad(반시계) 만큼 돌린다 */
+const rotateVec = (x, y, rad) => [
+  x * Math.cos(rad) - y * Math.sin(rad),
+  x * Math.sin(rad) + y * Math.cos(rad),
+];
+
+/**
+ * 상자의 한 모서리가 페이지 어디에 있는지.
+ * sx,sy 는 가운데 기준 방향 (-1 또는 +1). 예: (-1,+1) = 왼쪽 위.
+ */
+function cornerOf(box, deg, sx, sy) {
+  const cx = box.x + box.w / 2;
+  const cy = box.y + box.h / 2;
+  const [dx, dy] = rotateVec((sx * box.w) / 2, (sy * box.h) / 2, toPdfRad(deg));
+  return { x: cx + dx, y: cy + dy };
+}
 
 const imageSize = (src) =>
   new Promise((resolve) => {

@@ -317,6 +317,18 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 8px 0; }
   background: var(--danger); color: #fff; border: 0; font-size: 12px; cursor: pointer;
   display: grid; place-content: center; line-height: 1;
 }
+.annot__rotate {
+  position: absolute; left: 50%; top: -26px; transform: translateX(-50%);
+  width: 20px; height: 20px; border-radius: 50%; cursor: grab;
+  background: var(--surface); border: 1.5px solid var(--accent); color: var(--accent);
+  display: grid; place-content: center; font-size: 12px; line-height: 1; user-select: none;
+}
+.annot__rotate:active { cursor: grabbing; }
+/* 손잡이를 상자와 잇는 선 — 어디를 잡아야 도는지 눈에 보이게 */
+.annot__rotate::after {
+  content: ''; position: absolute; left: 50%; top: 100%;
+  width: 1.5px; height: 8px; background: var(--accent); transform: translateX(-50%);
+}
 .annot--textedit-src {
   position: absolute; background: rgba(37, 99, 235, .12);
   outline: 1px dashed var(--accent); cursor: text;
