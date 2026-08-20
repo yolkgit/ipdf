@@ -13,7 +13,11 @@ import { toolbarHtml, wireToolbar } from './editor/tools.js';
 import { TextEditMode } from './editor/textedit.js';
 import { buildPdf, readDocumentInfo } from './editor/export.js';
 import { collectValues, fieldsHtml, fillFields, readFields } from './editor/forms.js';
-import { deletePages, extractPages, mergePdf, movePage, pdfFromImages, rotatePages } from './editor/pages.js';
+import {
+  deletePages, duplicatePages, extractPages, insertBlankPage, mergePdf, movePage,
+  pdfFromImages, reorderPages, rotatePages,
+} from './editor/pages.js';
+import { PagePanel, orderAfterMove } from './pagepanel.js';
 import { chooseStamp, openStampSettings } from './stamps.js';
 import { migrateLegacy, ptToMm } from './stamplib.js';
 import { ANNOT_LABEL } from './constants.js';
@@ -24,7 +28,7 @@ const doc = {
   handle: null, // File System Access 핸들 (있으면 덮어쓰기 가능)
   name: '',
   size: 0,
-  savedDepth: 0, // 마지막 저장 시점의 실행취소 깊이 — 변경 여부 판단에 쓴다
+  savedState: null, // 마지막으로 저장한 시점의 상태 — 변경 여부를 여기에 견줘 판단한다
 };
 
 let viewer = null;
@@ -32,6 +36,7 @@ let editor = null;
 let textEdit = null;
 let toolbar = null;
 let history = null;
+let pagePanel = null;
 
 // ─────────────────────────────  시작  ─────────────────────────────
 
@@ -132,7 +137,7 @@ async function loadDocument({ handle, file, bytes }) {
   doc.handle = handle;
   doc.name = file.name;
   doc.size = file.size;
-  doc.savedDepth = 0;
+  doc.savedState = null; // mountEditor 에서 첫 상태를 잡는다
 
   await mountEditor();
   await files.rememberFile({ handle, name: file.name, size: file.size });
@@ -153,14 +158,19 @@ async function mountEditor() {
 
   const stage = $('[data-stage]');
   viewer = new PdfViewer(stage, {
-    thumbs: $('[data-thumbs]'),
     onPageChange: updateStatus,
     onScaleChange: updateStatus,
     onRendered: () => editor?.renderAll(),
   });
 
+  // 쪽 패널이 썸네일 목록을 감싸고, 뷰어는 그 안에 그린다
+  pagePanel?.destroy();
+  pagePanel = new PagePanel($('[data-thumbs]'), viewer, handlePageAction);
+  viewer.thumbsEl = pagePanel.listEl;
+
   // pdf.js 는 넘긴 버퍼를 가져가 버리므로 복사본을 준다
   await viewer.load(doc.bytes.slice());
+  pagePanel.refresh(); // 쪽수를 알게 됐으니 머리말을 다시 그린다
 
   editor = new AnnotationEditor(viewer, { onChange: () => onEdit() });
   editor.onError = (m) => toast(m, 'err');
@@ -176,10 +186,24 @@ async function mountEditor() {
   };
 
   textEdit = new TextEditMode(viewer, editor);
-  history = new History(() => editor.items, (state) => {
-    editor.setAnnotations(state);
+
+  // 상태에는 주석과 PDF 바이트가 함께 들어간다 — 페이지를 지운 것도 되돌릴 수 있게.
+  // 바이트는 복사하지 않고 참조만 담는다 (history.js 주석 참고).
+  history = new History({
+    snapshot: () => ({ items: structuredClone(editor.items), bytes: doc.bytes }),
+    isSame: (a, b) => a.bytes === b.bytes && JSON.stringify(a.items) === JSON.stringify(b.items),
+    restore: async (state) => {
+      if (state.bytes !== doc.bytes) {
+        doc.bytes = state.bytes;
+        await viewer.load(state.bytes.slice());
+        pagePanel?.clearSelection();
+      }
+      editor.setAnnotations(state.items);
+      updateStatus();
+    },
   });
   history.onChange = updateStatus;
+  doc.savedState = history.current;
 
   toolbar = wireToolbar(document, editor, viewer, {
     textedit: toggleTextEdit,
@@ -208,7 +232,9 @@ function onEdit() {
 
 // ─────────────────────────────  저장  ─────────────────────────────
 
-const isDirty = () => !!doc.bytes && history && history.depth !== doc.savedDepth;
+/** 마지막으로 저장한 뒤로 무언가 바뀌었는가 (주석이든 페이지 구조든) */
+const isDirty = () =>
+  !!doc.bytes && !!history && !!doc.savedState && !history.isSame(history.current, doc.savedState);
 
 async function save({ asNew = false } = {}) {
   if (!doc.bytes) return;
@@ -250,11 +276,12 @@ async function save({ asNew = false } = {}) {
     doc.size = bytes.length;
     editor.setAnnotations([]);
     history.reset();
-    doc.savedDepth = 0;
+    doc.savedState = history.current;
     save._warned = false;
 
     await viewer.load(bytes.slice());
     editor.renderAll();
+    pagePanel?.refresh();
 
     toast('저장했습니다.', 'ok');
   } catch (e) {
@@ -285,25 +312,21 @@ async function pageMenu() {
   const cur = viewer.currentPage;
 
   const choice = await modal({
-    title: `페이지 — 현재 ${cur} / 전체 ${total}쪽`,
+    title: `페이지 — 전체 ${total}쪽`,
     body: html`
       <div class="actbar">
-        <div class="actbar__row">
-          <button class="btn" data-close="rot-left">↺ 왼쪽 회전</button>
-          <button class="btn" data-close="rot-right">↻ 오른쪽 회전</button>
-          <button class="btn" data-close="rot-all">전체 회전</button>
-        </div>
-        <button class="btn btn--block" data-close="move">${cur}쪽을 다른 위치로 옮기기</button>
-        <button class="btn btn--block" data-close="extract">${cur}쪽만 새 PDF로 뽑기</button>
-        <button class="btn btn--block btn--danger" data-close="del" ${raw(total <= 1 ? 'disabled' : '')}>
-          ${cur}쪽 삭제</button>
+        <button class="btn btn--block" data-close="rot-all">전체 페이지 오른쪽으로 90° 돌리기</button>
+        <button class="btn btn--block" data-close="blank">${cur}쪽 뒤에 빈 페이지 넣기</button>
         <hr>
         <button class="btn btn--block" data-close="merge">다른 PDF 뒤에 붙이기</button>
         <button class="btn btn--block" data-close="images">사진 · 스캔 이미지 추가</button>
       </div>
-      <p class="hint" style="margin-top:12px">
-        회전 · 병합은 넣어 둔 표시가 그대로 따라갑니다.
-        페이지를 <b>삭제</b>하면 그 페이지의 표시만 함께 사라집니다.</p>`,
+      <p class="hint" style="margin-top:14px;line-height:1.8">
+        <b>낱장 작업은 왼쪽 쪽 미리보기에서 하세요.</b><br>
+        · 클릭해서 고르고, Ctrl(⌘)+클릭으로 여러 장, Shift+클릭으로 범위 선택<br>
+        · 끌어다 놓아 순서 바꾸기<br>
+        · 고른 뒤 위쪽 단추로 회전 · 복제 · 추출 · 삭제
+      </p>`,
     footer: '<button class="btn" data-close="cancel">닫기</button>',
   });
   if (!choice || choice === 'cancel') return;
@@ -311,32 +334,14 @@ async function pageMenu() {
   try {
     let result;
     switch (choice) {
-      case 'rot-left': result = await rotatePages(doc.bytes, [cur], -90); break;
-      case 'rot-right': result = await rotatePages(doc.bytes, [cur], 90); break;
       case 'rot-all':
         result = await rotatePages(doc.bytes, Array.from({ length: total }, (_, i) => i + 1), 90);
         break;
 
-      case 'del': {
-        if (!(await confirmDialog(`${cur}쪽을 삭제할까요? 이 페이지의 표시도 함께 사라집니다.`,
-          { okText: '삭제', danger: true }))) return;
-        result = await deletePages(doc.bytes, [cur]);
+      case 'blank':
+        result = await insertBlankPage(doc.bytes, cur);
+        toast('빈 페이지를 넣었습니다.');
         break;
-      }
-
-      case 'move': {
-        const to = Number(await promptNumber(`${cur}쪽을 몇 번째로 옮길까요? (1 ~ ${total})`, cur));
-        if (!to || to < 1 || to > total) return;
-        result = await movePage(doc.bytes, cur, to);
-        break;
-      }
-
-      case 'extract': {
-        const bytes = await extractPages(doc.bytes, [cur]);
-        await files.downloadBlob(new Blob([bytes], { type: 'application/pdf' }),
-          `${doc.name.replace(/\.pdf$/i, '')}_${cur}쪽.pdf`);
-        return toast('뽑아냈습니다.', 'ok');
-      }
 
       case 'merge': {
         const file = await files.pickFile('application/pdf');
@@ -361,13 +366,85 @@ async function pageMenu() {
   }
 }
 
+/** 쪽 패널에서 고른 페이지에 대한 작업 */
+async function handlePageAction(action, pages, extra = {}) {
+  if (!doc.bytes || !pages.length) return;
+  const total = viewer.pageCount;
+
+  try {
+    switch (action) {
+      case 'rot-left':
+      case 'rot-right':
+        await applyPdfChange(await rotatePages(doc.bytes, pages, action === 'rot-left' ? -90 : 90));
+        break;
+
+      case 'duplicate':
+        await applyPdfChange(await duplicatePages(doc.bytes, pages));
+        toast(`${pages.length}장을 복제했습니다.`);
+        break;
+
+      case 'delete': {
+        if (pages.length >= total) return toast('모든 페이지를 지울 수는 없습니다.', 'err');
+        const ok = await confirmDialog(
+          `${pages.length}장(${summarize(pages)})을 삭제할까요?\n이 페이지에 넣은 표시도 함께 사라집니다.`,
+          { okText: '삭제', danger: true },
+        );
+        if (!ok) return;
+        await applyPdfChange(await deletePages(doc.bytes, pages));
+        break;
+      }
+
+      case 'extract': {
+        const bytes = await extractPages(doc.bytes, pages);
+        await files.downloadBlob(new Blob([bytes], { type: 'application/pdf' }),
+          `${doc.name.replace(/\.pdf$/i, '')}_${summarize(pages)}.pdf`);
+        toast(`${pages.length}장을 뽑아냈습니다.`);
+        return; // 원본은 그대로
+      }
+
+      case 'reorder': {
+        const order = orderAfterMove(total, pages, extra.insertAt);
+        // 순서가 그대로면 굳이 다시 쓰지 않는다
+        if (order.every((n, i) => n === i + 1)) return;
+        await applyPdfChange(await reorderPages(doc.bytes, order));
+        break;
+      }
+
+      case 'insert-blank':
+        await applyPdfChange(await insertBlankPage(doc.bytes, pages.at(-1)));
+        toast('빈 페이지를 넣었습니다.');
+        break;
+
+      default:
+        return;
+    }
+    pagePanel?.clearSelection();
+  } catch (e) {
+    toastError(e);
+  }
+}
+
+/** [1,2,3,7] → "1-3, 7" */
+function summarize(pages) {
+  const out = [];
+  let start = pages[0];
+  let prev = pages[0];
+  for (const n of pages.slice(1).concat(Infinity)) {
+    if (n === prev + 1) { prev = n; continue; }
+    out.push(start === prev ? `${start}` : `${start}-${prev}`);
+    start = prev = n;
+  }
+  return out.join(', ');
+}
+
 /** 페이지 구조가 바뀐 PDF를 반영하고 주석 페이지 번호를 옮긴다 */
 async function applyPdfChange({ bytes, pageMap }) {
   doc.bytes = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
   const dropped = editor.remapPages(pageMap);
   await viewer.load(doc.bytes.slice());
   editor.renderAll();
-  history.commit('페이지 변경');
+  pagePanel?.refresh();
+  history.commit();
   updateStatus();
   if (dropped) toast(`삭제된 페이지의 표시 ${dropped}개도 함께 지웠습니다.`);
 }
@@ -419,8 +496,8 @@ function wireChrome() {
         case 'save': await save(); break;
         case 'save-as': await save({ asNew: true }); break;
         case 'close': if (await confirmDiscard()) { resetDoc(); await showWelcome(); } break;
-        case 'undo': history?.undo(); break;
-        case 'redo': history?.redo(); break;
+        case 'undo': await history?.undo(); break;
+        case 'redo': await history?.redo(); break;
         case 'pages': await pageMenu(); break;
         case 'stamps': await openStampSettings(); break;
         case 'info': await showInfo(); break;
@@ -472,8 +549,8 @@ function wireShortcuts() {
     const handlers = {
       o: () => openFile(),
       s: () => save({ asNew: e.shiftKey }),
-      z: () => (e.shiftKey ? history?.redo() : history?.undo()),
-      y: () => history?.redo(),
+      z: () => (e.shiftKey ? history?.redo() : history?.undo())?.catch(toastError),
+      y: () => history?.redo()?.catch(toastError),
       f: () => findInDoc(),
       p: () => window.print(),
       '=': () => viewer?.zoomBy(1.2).then(() => editor.renderAll()),
@@ -591,8 +668,9 @@ function updateStatus() {
 function resetDoc() {
   viewer?.destroy();
   editor?.destroy();
-  viewer = editor = textEdit = history = null;
-  Object.assign(doc, { bytes: null, handle: null, name: '', size: 0, savedDepth: 0 });
+  pagePanel?.destroy();
+  viewer = editor = textEdit = history = pagePanel = null;
+  Object.assign(doc, { bytes: null, handle: null, name: '', size: 0, savedState: null });
   $('[data-editor-only]').hidden = true;
   $('[data-toolbar-slot]').innerHTML = '';
 }

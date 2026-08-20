@@ -382,14 +382,11 @@ export class PdfViewer {
     this.thumbsEl.replaceChildren();
 
     for (let n = 1; n <= this.pageCount; n++) {
+      // 고르기·끌어놓기 같은 조작은 PagePanel 이 맡는다. 여기서는 그리기만 한다.
       const div = document.createElement('div');
       div.className = 'thumb';
       div.dataset.thumb = n;
       div.innerHTML = `<canvas></canvas><span class="thumb__no">${n}</span>`;
-      div.addEventListener('click', (e) => {
-        if (e.target.closest('.thumb__tools')) return;
-        this.goToPage(n);
-      });
       this.thumbsEl.appendChild(div);
     }
     this._highlightThumb(this.currentPage);

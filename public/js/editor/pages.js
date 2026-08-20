@@ -46,23 +46,71 @@ export async function deletePages(bytes, pageNos) {
   return { bytes: await pdf.save(), pageMap };
 }
 
-/** 페이지를 from 위치에서 to 위치로 옮긴다 (둘 다 1-based) */
-export async function movePage(bytes, from, to) {
+/**
+ * 페이지를 원하는 순서로 다시 늘어놓는다.
+ * order 는 "새 문서에 들어갈 원본 페이지 번호"를 순서대로 적은 배열이다.
+ *   [3,1,2]   → 3쪽을 맨 앞으로
+ *   [1,1,2,3] → 1쪽을 복제
+ * 같은 번호가 여러 번 나오면 복제된다. 이때 주석은 첫 번째 것만 따라간다.
+ */
+export async function reorderPages(bytes, order) {
   const src = await load(bytes);
   const total = src.getPageCount();
-  if (from === to || from < 1 || to < 1 || from > total || to > total) {
-    return { bytes, pageMap: identityMap(total) };
-  }
-
-  const order = Array.from({ length: total }, (_, i) => i + 1);
-  order.splice(to - 1, 0, ...order.splice(from - 1, 1));
+  const wanted = order.filter((n) => Number.isInteger(n) && n >= 1 && n <= total);
+  if (!wanted.length) throw new Error('남길 페이지가 없습니다.');
 
   const out = await PDFDocument.create();
-  const copied = await out.copyPages(src, order.map((n) => n - 1));
+  const copied = await out.copyPages(src, wanted.map((n) => n - 1));
   copied.forEach((p) => out.addPage(p));
 
   const pageMap = {};
-  order.forEach((oldNo, idx) => { pageMap[oldNo] = idx + 1; });
+  for (let n = 1; n <= total; n++) pageMap[n] = null; // 빠진 페이지는 null
+  wanted.forEach((oldNo, idx) => {
+    if (pageMap[oldNo] == null) pageMap[oldNo] = idx + 1; // 복제 시 첫 번째 자리로
+  });
+
+  return { bytes: await out.save(), pageMap };
+}
+
+/** 페이지를 from 위치에서 to 위치로 옮긴다 (둘 다 1-based) */
+export async function movePage(bytes, from, to) {
+  const total = (await load(bytes)).getPageCount();
+  if (from === to || from < 1 || to < 1 || from > total || to > total) {
+    return { bytes, pageMap: identityMap(total) };
+  }
+  const order = Array.from({ length: total }, (_, i) => i + 1);
+  order.splice(to - 1, 0, ...order.splice(from - 1, 1));
+  return reorderPages(bytes, order);
+}
+
+/** 고른 페이지를 바로 뒤에 복제한다 */
+export async function duplicatePages(bytes, pageNos) {
+  const total = (await load(bytes)).getPageCount();
+  const dup = new Set(pageNos);
+  const order = [];
+  for (let n = 1; n <= total; n++) {
+    order.push(n);
+    if (dup.has(n)) order.push(n);
+  }
+  return reorderPages(bytes, order);
+}
+
+/** 고른 페이지 뒤(또는 맨 앞)에 빈 페이지를 끼운다 */
+export async function insertBlankPage(bytes, afterPageNo) {
+  const src = await load(bytes);
+  const total = src.getPageCount();
+  const ref = src.getPage(Math.min(Math.max(afterPageNo, 1), total) - 1);
+  const { width, height } = ref.getSize(); // 옆 페이지와 같은 크기로
+
+  const out = await PDFDocument.create();
+  const copied = await out.copyPages(src, src.getPageIndices());
+
+  const pageMap = {};
+  copied.forEach((p, i) => {
+    out.addPage(p);
+    pageMap[i + 1] = out.getPageCount();
+    if (i + 1 === afterPageNo) out.addPage([width, height]);
+  });
 
   return { bytes: await out.save(), pageMap };
 }
