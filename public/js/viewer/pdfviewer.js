@@ -48,14 +48,19 @@ export class PdfViewer {
   // ─────────────────────────────  로드  ─────────────────────────────
 
   async load(source) {
+    // 이전 문서에서 만든 페이지 객체·렌더 상태를 반드시 버려야 한다.
+    // 남겨 두면 페이지를 지우거나 돌린 뒤에도 예전 페이지가 그대로 보인다.
+    this._proxies?.clear();
+    for (const p of this.pages.values()) p.task?.cancel();
+    this.pages.clear();
+    this._renderQueue.clear();
+    this.loadingTask?.destroy?.();
+
     const params = typeof source === 'string' ? { url: source } : { data: source };
     this.loadingTask = getDocument({ ...ASSETS, ...params });
     this.pdf = await this.loadingTask.promise;
     this.pageCount = this.pdf.numPages;
-
-    // 1쪽 크기를 기준으로 초기 배율을 잡는다
-    const first = await this.pdf.getPage(1);
-    this._baseViewport = first.getViewport({ scale: 1 });
+    this.currentPage = Math.min(this.currentPage, this.pageCount) || 1;
 
     await this.layout();
     this._wireScroll();
@@ -69,38 +74,67 @@ export class PdfViewer {
     this._io?.disconnect();
     for (const p of this.pages.values()) p.task?.cancel();
     this.pages.clear();
+    this._proxies?.clear();
+    this._renderQueue.clear();
     this.loadingTask?.destroy?.();
     this.pdf = null;
   }
 
   // ─────────────────────────────  배치 / 확대  ─────────────────────────────
 
-  _computeScale() {
+  /**
+   * 이 페이지를 화면에 놓을 때의 각도.
+   *
+   * ⚠ getViewport 에 rotation 을 넘기면 페이지 자체의 회전값(/Rotate)을 **덮어쓴다**.
+   * 그래서 페이지의 원래 각도에 화면 회전을 더해서 넘겨야 한다.
+   * 이걸 빠뜨리면 페이지를 돌려도 본문은 그대로이고 썸네일만 도는 일이 생긴다.
+   */
+  _angleOf(page) {
+    return (((page.rotate ?? 0) + this.rotation) % 360 + 360) % 360;
+  }
+
+  /**
+   * 배율 계산 — 가장 넓은 페이지를 기준으로 삼는다.
+   * 한 장만 90° 돌아가 있으면 그 페이지가 가로로 길어지므로, 1쪽만 보고 정하면 넘친다.
+   */
+  _computeScale(viewports) {
     if (typeof this.zoomMode === 'number') return this.zoomMode;
 
-    const vp = this._baseViewport.clone({ rotation: this.rotation });
     const pad = 36;
     const availW = this.stage.clientWidth - pad;
     const availH = this.stage.clientHeight - pad;
-    if (availW <= 0) return 1;
+    if (availW <= 0 || !viewports.length) return 1;
 
-    const byWidth = availW / vp.width;
-    if (this.zoomMode === 'fit-page') return Math.min(byWidth, availH / vp.height);
+    const maxW = Math.max(...viewports.map((v) => v.width));
+    const maxH = Math.max(...viewports.map((v) => v.height));
+
+    const byWidth = availW / maxW;
+    if (this.zoomMode === 'fit-page') return Math.min(byWidth, availH / maxH);
     return byWidth;
   }
 
   /** 페이지 자리(placeholder)를 만들고 보이는 것만 그린다 */
   async layout() {
     if (!this.pdf) return;
-    this.scale = clamp(this._computeScale(), ZOOM_MIN, ZOOM_MAX);
+
+    // 배율을 정하려면 모든 페이지 크기를 알아야 하므로 먼저 배율 1로 재 본다
+    const proxies = [];
+    const base = [];
+    for (let n = 1; n <= this.pageCount; n++) {
+      const page = await this._pageProxy(n);
+      proxies.push(page);
+      base.push(page.getViewport({ scale: 1, rotation: this._angleOf(page) }));
+    }
+
+    this.scale = clamp(this._computeScale(base), ZOOM_MIN, ZOOM_MAX);
     this.onScaleChange?.(this.scale);
 
     const frag = document.createDocumentFragment();
     const keep = new Map();
 
     for (let n = 1; n <= this.pageCount; n++) {
-      const page = await this._pageProxy(n);
-      const viewport = page.getViewport({ scale: this.scale, rotation: this.rotation });
+      const page = proxies[n - 1];
+      const viewport = page.getViewport({ scale: this.scale, rotation: this._angleOf(page) });
 
       let entry = this.pages.get(n);
       if (!entry) {
@@ -157,9 +191,10 @@ export class PdfViewer {
     return this.setZoom(clamp(this.scale * factor, ZOOM_MIN, ZOOM_MAX));
   }
 
-  rotateView(delta = 90) {
+  async rotateView(delta = 90) {
     this.rotation = (this.rotation + delta + 360) % 360;
-    return this.layout();
+    await this.layout();
+    if (this.thumbsEl) this._renderThumbs(); // 썸네일도 같은 각도로 다시 그린다
   }
 
   toggleTextLayer(on = !this.showText) {
@@ -396,9 +431,10 @@ export class PdfViewer {
       if (this._destroyed) return;
       try {
         const page = await this._pageProxy(n);
-        const vp = page.getViewport({ scale: 1 });
+        const angle = this._angleOf(page); // 본문과 같은 각도로 (아래 _angleOf 주석 참고)
+        const vp = page.getViewport({ scale: 1, rotation: angle });
         const scale = 132 / vp.width;
-        const thumbVp = page.getViewport({ scale });
+        const thumbVp = page.getViewport({ scale, rotation: angle });
         const canvas = this.thumbsEl.querySelector(`[data-thumb="${n}"] canvas`);
         if (!canvas) continue;
         canvas.width = Math.floor(thumbVp.width);
