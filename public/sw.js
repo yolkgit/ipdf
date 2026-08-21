@@ -20,6 +20,7 @@ const SHELL_FILES = [
   '/js/stamplib.js',
   '/js/db.js',
   '/js/pagepanel.js',
+  '/js/install.js',
   '/vendor/fontkit.umd.js',
   '/vendor/pdf-lib.esm.js',
   '/vendor/pdfjs/pdf.mjs',

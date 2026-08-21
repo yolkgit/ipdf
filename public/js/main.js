@@ -20,6 +20,7 @@ import {
 import { PagePanel, orderAfterMove } from './pagepanel.js';
 import { chooseStamp, openStampSettings } from './stamps.js';
 import { migrateLegacy, ptToMm } from './stamplib.js';
+import { wireInstall } from './install.js';
 import { ANNOT_LABEL } from './constants.js';
 
 /** 지금 편집 중인 문서 */
@@ -49,6 +50,7 @@ async function boot() {
   warmUp(); // 한글 폰트를 미리 받아둔다 (저장할 때 기다리지 않도록)
 
   wireFileHandler();
+  wireInstall();
 
   /*
    * 서비스워커를 깔아 두면 앱 파일이 브라우저에 남아, 서버가 꺼져 있어도 열린다.

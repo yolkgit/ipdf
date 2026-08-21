@@ -91,6 +91,16 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 8px 0; }
 }
 .filebar .btn:hover:not(:disabled) { background: rgba(255, 255, 255, .26); }
 .filebar .btn--primary { background: var(--accent); border-color: var(--accent); }
+
+/* 설치 단추 — 설치 전에만 보이고, 바로 설치할 수 있을 때 눈에 띄게 */
+.filebar__install.is-ready {
+  background: #f0b429; color: #3d2c00; font-weight: 700;
+  animation: installGlow 2.4s ease-in-out 3;
+}
+@keyframes installGlow {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(240, 180, 41, 0); }
+  50% { box-shadow: 0 0 0 4px rgba(240, 180, 41, .45); }
+}
 .filebar .icon-btn { color: #fff; }
 .filebar .icon-btn:hover:not(:disabled) { background: rgba(255, 255, 255, .2); }
 
