@@ -137,6 +137,40 @@ function crc32(buf) {
   return c ^ 0xffffffff;
 }
 
+/**
+ * Windows 바로가기용 .ico.
+ *
+ * Vista 이후의 ICO 는 안에 PNG 를 그대로 담을 수 있어서, 이미 만든 PNG 들을
+ * 목록만 붙여 묶으면 된다. 여러 크기를 담아야 작업 표시줄·바탕화면에서
+ * 각각 알맞은 것을 골라 쓴다.
+ */
+function makeIco(sizes) {
+  const images = sizes.map((s) => ({ size: s, png: drawIcon(s, { maskable: false }) }));
+
+  const HEADER = 6;
+  const ENTRY = 16;
+  const dir = Buffer.alloc(HEADER + ENTRY * images.length);
+  dir.writeUInt16LE(0, 0); // 예약
+  dir.writeUInt16LE(1, 2); // 1 = 아이콘
+  dir.writeUInt16LE(images.length, 4);
+
+  let offset = dir.length;
+  images.forEach((img, i) => {
+    const at = HEADER + ENTRY * i;
+    dir.writeUInt8(img.size >= 256 ? 0 : img.size, at); // 0 은 256 을 뜻한다
+    dir.writeUInt8(img.size >= 256 ? 0 : img.size, at + 1);
+    dir.writeUInt8(0, at + 2); // 색 수 (PNG 라 0)
+    dir.writeUInt8(0, at + 3); // 예약
+    dir.writeUInt16LE(1, at + 4); // 평면
+    dir.writeUInt16LE(32, at + 6); // 비트 수
+    dir.writeUInt32LE(img.png.length, at + 8);
+    dir.writeUInt32LE(offset, at + 12);
+    offset += img.png.length;
+  });
+
+  return Buffer.concat([dir, ...images.map((i) => i.png)]);
+}
+
 const FILES = [
   ['icon-192.png', 192, {}],
   ['icon-512.png', 512, {}],
@@ -149,4 +183,9 @@ for (const [name, size, opts] of FILES) {
   writeFileSync(path.join(OUT, name), png);
   console.log(`  ${name}  ${size}×${size}  ${(png.length / 1024).toFixed(1)}KB`);
 }
+
+const ico = makeIco([16, 32, 48, 64, 128, 256]);
+writeFileSync(path.join(OUT, 'app.ico'), ico);
+console.log(`  app.ico  6가지 크기  ${(ico.length / 1024).toFixed(1)}KB  (바탕화면 바로가기용)`);
+
 console.log('아이콘 생성 완료 → public/icons');
