@@ -65,7 +65,11 @@ export class SignPad {
 
     this.canvas.addEventListener('pointerdown', (e) => {
       e.preventDefault();
-      this.canvas.setPointerCapture(e.pointerId);
+      // 캔버스 밖으로 손이 나가도 계속 그려지도록 붙잡아 둔다.
+      // 붙잡기에 실패해도 그리기 자체는 되어야 하므로 여기서 멈추지 않는다.
+      try {
+        this.canvas.setPointerCapture(e.pointerId);
+      } catch { /* 무시 */ }
       drawing = true;
       last = pos(e);
       this.empty = false;

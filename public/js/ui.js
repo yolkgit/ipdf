@@ -60,7 +60,15 @@ export const toastError = (e) => toast(e?.message || '알 수 없는 오류가 �
  * onMount(bodyEl, close) 로 내부 동작을 붙일 수 있다.
  */
 export function modal({ title, body, footer, onMount, width }) {
-  const dlg = $('[data-modal]');
+  /*
+   * 창을 띄울 때마다 <dialog> 를 새로 만든다.
+   *
+   * 하나를 돌려쓰면 창 위에 창을 띄우는 순간 아래 창의 내용이 지워진다.
+   * (서명을 저장하면 이름을 묻는 창이 뜨는데, 그때 보관함 화면이 통째로 날아갔다)
+   * 새로 만들면 겹쳐 떠도 서로 건드리지 않고, 닫으면 흔적 없이 사라진다.
+   */
+  const dlg = document.createElement('dialog');
+  dlg.className = 'modal';
   dlg.innerHTML = html`
     <form method="dialog" class="modal__form">
       <div class="modal__head">${title}</div>
@@ -69,19 +77,55 @@ export function modal({ title, body, footer, onMount, width }) {
     </form>`;
   if (width) dlg.style.maxWidth = `min(${width}px, 94vw)`;
 
+  /*
+   * 창 안의 단추는 기본이 submit 이라, 그냥 두면 누르는 순간 폼이 제출되며 창이 닫힌다.
+   * (탭을 눌렀을 뿐인데 보관함 창이 통째로 닫히던 원인)
+   * 닫기는 data-close 로만 하도록 하고, 나머지는 전부 일반 단추로 바꾼다.
+   * 창을 띄운 뒤 새로 그려 넣는 단추도 있어서 계속 지켜본다.
+   */
+  const plainButtons = (root) =>
+    root.querySelectorAll?.('button:not([type])').forEach((b) => { b.type = 'button'; });
+
+  plainButtons(dlg);
+  const watcher = new MutationObserver((records) => {
+    for (const rec of records) for (const node of rec.addedNodes) {
+      if (node.nodeType !== 1) continue;
+      if (node.tagName === 'BUTTON' && !node.type) node.type = 'button';
+      plainButtons(node);
+    }
+  });
+  watcher.observe(dlg, { childList: true, subtree: true });
+
+  document.body.appendChild(dlg);
+
   return new Promise((resolve) => {
     let settled = false;
+
+    /*
+     * 닫는 일은 여기서 직접 끝낸다.
+     * dialog 의 close 이벤트에 기대면 안 된다 — 브라우저에 따라 close() 를 불러도
+     * 이벤트가 오지 않는 경우가 있어서, 창은 닫혔는데 기다리던 쪽이 영영 안 풀린다.
+     */
     const close = (value) => {
       if (settled) return;
       settled = true;
-      dlg.returnValue = typeof value === 'string' ? value : '';
-      dlg.close();
+      watcher.disconnect();
+      if (dlg.open) dlg.close();
       resolve(value);
+      dlg.remove();
     };
 
-    dlg.addEventListener('close', () => { if (!settled) { settled = true; resolve(dlg.returnValue || null); } }, { once: true });
-    dlg.querySelectorAll('[data-close]').forEach((b) =>
-      b.addEventListener('click', (e) => { e.preventDefault(); close(b.dataset.close); }));
+    // Esc 나 브라우저가 스스로 닫는 경우 (이때는 close() 를 거치지 않는다)
+    dlg.addEventListener('cancel', () => close(null));
+    dlg.addEventListener('close', () => close(dlg.returnValue || null));
+
+    // 나중에 그려 넣은 닫기 단추도 듣도록 위임으로 받는다
+    dlg.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-close]');
+      if (!btn || !dlg.contains(btn)) return;
+      e.preventDefault();
+      close(btn.dataset.close);
+    });
 
     dlg.showModal();
     onMount?.($('.modal__body', dlg), close, dlg);
