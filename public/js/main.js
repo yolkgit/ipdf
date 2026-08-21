@@ -48,9 +48,38 @@ async function boot() {
   await showWelcome();
   warmUp(); // 한글 폰트를 미리 받아둔다 (저장할 때 기다리지 않도록)
 
-  if ('serviceWorker' in navigator && location.protocol === 'https:') {
-    navigator.serviceWorker.register('/sw.js').catch(() => {});
+  wireFileHandler();
+
+  /*
+   * 서비스워커를 깔아 두면 앱 파일이 브라우저에 남아, 서버가 꺼져 있어도 열린다.
+   * localhost 도 보안 컨텍스트라 https 와 똑같이 동작한다
+   * (여기서 protocol 만 보고 https 를 따지면 localhost 가 빠져 오프라인이 안 된다).
+   */
+  if ('serviceWorker' in navigator && window.isSecureContext) {
+    navigator.serviceWorker.register('/sw.js').catch((e) => console.warn('오프라인 준비 실패:', e));
   }
+}
+
+/**
+ * 바탕화면에서 PDF를 더블클릭해 이 앱으로 열었을 때.
+ *
+ * 앱으로 설치하면(Edge·Chrome 주소창의 설치 단추) Windows 의 '연결 프로그램' 목록에 올라가고,
+ * 그때 넘어오는 파일을 여기서 받는다. 파일 핸들이 통째로 오기 때문에
+ * 고친 뒤 Ctrl+S 로 그 파일에 바로 덮어쓸 수 있다.
+ */
+function wireFileHandler() {
+  if (!('launchQueue' in window) || !('files' in (window.LaunchParams?.prototype ?? {}))) return;
+
+  window.launchQueue.setConsumer(async (params) => {
+    const handle = params?.files?.[0];
+    if (!handle) return;
+    try {
+      const file = await handle.getFile();
+      await loadDocument({ handle, file, bytes: new Uint8Array(await file.arrayBuffer()) });
+    } catch (e) {
+      toastError(e);
+    }
+  });
 }
 
 // ─────────────────────────────  시작 화면  ─────────────────────────────

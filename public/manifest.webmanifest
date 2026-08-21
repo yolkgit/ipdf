@@ -22,5 +22,9 @@
       "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }],
       "launch_type": "single-client"
     }
+  ],
+  "launch_handler": { "client_mode": "focus-existing" },
+  "shortcuts": [
+    { "name": "PDF 열기", "url": "/", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }] }
   ]
 }
