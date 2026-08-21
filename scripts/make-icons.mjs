@@ -58,6 +58,41 @@ class Bitmap {
     }
   }
 
+  /** 삼각형 채우기 (문서 아이콘의 접힌 모서리에 쓴다) */
+  triangle([x1, y1], [x2, y2], [x3, y3], color) {
+    const minX = Math.floor(Math.min(x1, x2, x3));
+    const maxX = Math.ceil(Math.max(x1, x2, x3));
+    const minY = Math.floor(Math.min(y1, y2, y3));
+    const maxY = Math.ceil(Math.max(y1, y2, y3));
+    // 어느 변을 기준으로도 같은 쪽에 있으면 삼각형 안쪽이다
+    const side = (ax, ay, bx, by, px, py) => (bx - ax) * (py - ay) - (by - ay) * (px - ax);
+
+    for (let py = minY; py <= maxY; py++) {
+      for (let px = minX; px <= maxX; px++) {
+        const cx = px + 0.5;
+        const cy = py + 0.5;
+        const d1 = side(x1, y1, x2, y2, cx, cy);
+        const d2 = side(x2, y2, x3, y3, cx, cy);
+        const d3 = side(x3, y3, x1, y1, cx, cy);
+        const neg = d1 < 0 || d2 < 0 || d3 < 0;
+        const pos = d1 > 0 || d2 > 0 || d3 > 0;
+        if (!(neg && pos)) this.set(px, py, color, 1);
+      }
+    }
+  }
+
+  /** 굵기가 있는 직선 */
+  line([x1, y1], [x2, y2], color, thickness = 1) {
+    const len = Math.hypot(x2 - x1, y2 - y1);
+    const steps = Math.ceil(len * 2);
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const cx = x1 + (x2 - x1) * t;
+      const cy = y1 + (y2 - y1) * t;
+      this.circle(cx, cy, thickness / 2, color);
+    }
+  }
+
   toPng() {
     const { size, data } = this;
     // 각 줄 앞에 필터 바이트(0 = None)를 붙인다
@@ -138,14 +173,70 @@ function crc32(buf) {
 }
 
 /**
+ * PDF 파일용 아이콘 — 탐색기에서 PDF 파일에 붙는다.
+ *
+ * 프로그램 아이콘(진한 남색 사각형)과 달리 "문서"처럼 보여야 한다.
+ * 흰 종이 + 접힌 모서리 + 우리 도장 표식으로, 파일이 무엇이고 무엇으로 열리는지 함께 알린다.
+ */
+function drawFileIcon(size) {
+  const bmp = new Bitmap(size);
+  const u = size / 100;
+
+  const PAGE = [255, 255, 255];
+  const EDGE = [176, 184, 196];
+  const FOLD = [222, 228, 236];
+
+  // 종이 — 세로로 조금 긴 A4 비율
+  const x = u * 20;
+  const y = u * 6;
+  const w = u * 60;
+  const h = u * 88;
+  const cut = u * 20; // 접힌 모서리 크기
+
+  // 테두리를 먼저 깔고 그 위에 흰 종이를 얹어 1px 선을 만든다
+  bmp.roundRect(x - u, y - u, w + u * 2, h + u * 2, u * 3, EDGE);
+  bmp.roundRect(x, y, w, h, u * 2.5, PAGE);
+
+  // 오른쪽 위를 잘라내고(배경색으로 덮기) 접힌 면을 그린다
+  const cx = x + w;
+  bmp.triangle([cx - cut, y - u], [cx + u, y - u], [cx + u, y + cut], [0, 0, 0, 0]);
+  for (let py = 0; py < size; py++) { // 잘라낸 자리를 완전히 투명하게
+    for (let px = 0; px < size; px++) {
+      const inTri = (px + 0.5) - (cx - cut) > ((py + 0.5) - (y - u));
+      if (inTri && px + 0.5 > cx - cut && py + 0.5 < y + cut) {
+        const i = (py * size + px) * 4;
+        bmp.data[i + 3] = 0;
+      }
+    }
+  }
+  bmp.triangle([cx - cut, y], [cx - cut, y + cut], [cx, y + cut], FOLD);
+  bmp.line([cx - cut, y], [cx, y + cut], EDGE, u * 1.4);
+
+  // 본문 줄 몇 개
+  for (let i = 0; i < 3; i++) {
+    bmp.roundRect(x + u * 9, y + u * 34 + i * u * 10, w - u * 18 - (i === 2 ? u * 14 : 0), u * 3.6, u * 1.8, [205, 212, 222]);
+  }
+
+  // 우리 표식 — 붉은 도장
+  const sx = x + w - u * 6;
+  const sy = y + h - u * 10;
+  const r = u * 17;
+  bmp.circle(sx, sy, r + u * 3, PAGE);
+  bmp.circle(sx, sy, r, STAMP, { thickness: u * 4 });
+  bmp.circle(sx, sy, r * 0.4, STAMP);
+
+  return bmp.toPng();
+}
+
+/**
  * Windows 바로가기용 .ico.
  *
  * Vista 이후의 ICO 는 안에 PNG 를 그대로 담을 수 있어서, 이미 만든 PNG 들을
  * 목록만 붙여 묶으면 된다. 여러 크기를 담아야 작업 표시줄·바탕화면에서
  * 각각 알맞은 것을 골라 쓴다.
  */
-function makeIco(sizes) {
-  const images = sizes.map((s) => ({ size: s, png: drawIcon(s, { maskable: false }) }));
+function makeIco(sizes, draw = (s) => drawIcon(s, { maskable: false })) {
+  const images = sizes.map((s) => ({ size: s, png: draw(s) }));
 
   const HEADER = 6;
   const ENTRY = 16;
@@ -184,8 +275,14 @@ for (const [name, size, opts] of FILES) {
   console.log(`  ${name}  ${size}×${size}  ${(png.length / 1024).toFixed(1)}KB`);
 }
 
-const ico = makeIco([16, 32, 48, 64, 128, 256]);
+const SIZES = [16, 32, 48, 64, 128, 256];
+
+const ico = makeIco(SIZES);
 writeFileSync(path.join(OUT, 'app.ico'), ico);
-console.log(`  app.ico  6가지 크기  ${(ico.length / 1024).toFixed(1)}KB  (바탕화면 바로가기용)`);
+console.log(`  app.ico       6가지 크기  ${(ico.length / 1024).toFixed(1)}KB  (프로그램 · 바로가기용)`);
+
+const fileIco = makeIco(SIZES, drawFileIcon);
+writeFileSync(path.join(OUT, 'pdf-file.ico'), fileIco);
+console.log(`  pdf-file.ico  6가지 크기  ${(fileIco.length / 1024).toFixed(1)}KB  (PDF 파일용)`);
 
 console.log('아이콘 생성 완료 → public/icons');
