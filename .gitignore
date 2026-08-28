@@ -6,6 +6,10 @@ public/vendor/
 .DS_Store
 Thumbs.db
 
+# set-pdf-icon.mjs 가 남기는 이 PC 의 레지스트리 되돌리기 기록.
+# 컴퓨터마다 값이 다르므로 저장소에 넣지 않는다.
+scripts/.pdf-icon-backup.json
+
 sample.pdf
 sample.png
 rotate.png
