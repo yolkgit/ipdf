@@ -4,7 +4,7 @@
  *   등록:  node scripts/setup-windows.mjs
  *   해제:  node scripts/setup-windows.mjs --uninstall
  *
- * 컴퓨터를 켤 때마다 PDF 편집기 서버가 창 없이 조용히 뜨도록 만든다.
+ * 컴퓨터를 켤 때마다 iPDF 서버가 창 없이 조용히 뜨도록 만든다.
  * 이걸 해 두면 PDF를 더블클릭했을 때 언제든 바로 열린다.
  *
  * 하는 일은 시작프로그램 폴더에 작은 실행 스크립트를 하나 넣는 것뿐이다.
@@ -44,7 +44,7 @@ if (uninstall) {
   }
   console.log('\n자동 시작을 해제했습니다.');
   console.log('이미 떠 있는 서버는 작업 관리자에서 node.exe 를 끝내거나 컴퓨터를 다시 켜면 사라집니다.');
-  console.log('앱 설치까지 없애려면 Edge/Chrome 의 앱 목록에서 "PDF 편집기"를 제거하세요.');
+  console.log('앱 설치까지 없애려면 Edge/Chrome 의 앱 목록에서 "iPDF"를 제거하세요.');
   process.exit(0);
 }
 
@@ -52,7 +52,7 @@ if (uninstall) {
 
 // 창을 띄우지 않고 서버를 켜는 작은 스크립트.
 // 이미 켜져 있으면 node 가 포트 충돌로 바로 끝나므로 중복 실행은 걱정하지 않아도 된다.
-const vbs = `' dhpdf PDF 편집기 — 창 없이 서버를 켠다
+const vbs = `' iPDF — 창 없이 서버를 켠다
 ' 해제: node scripts/setup-windows.mjs --uninstall
 Set shell = CreateObject("WScript.Shell")
 shell.CurrentDirectory = "${ROOT.replace(/"/g, '""')}"
@@ -88,7 +88,7 @@ console.log(`
  2) PDF 의 연결 프로그램으로 지정하기
     아무 PDF 파일에 마우스 오른쪽 클릭
     → 연결 프로그램 → 다른 앱 선택
-    → "PDF 편집기" 고르고 [항상 이 앱을 사용] 체크
+    → "iPDF" 고르고 [항상 이 앱을 사용] 체크
 
  이제 어디서든 PDF를 더블클릭하면 이 프로그램으로 열립니다.
  고친 뒤 Ctrl+S 를 누르면 그 파일에 그대로 덮어씁니다.

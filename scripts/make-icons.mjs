@@ -17,6 +17,11 @@ const PAPER = [255, 255, 255];
 const INK = [200, 205, 215];
 const STAMP = [192, 39, 28];
 
+// 글자 높이를 1 로 봤을 때의 글자 폭과 사이 간격
+const GLYPH_W = 0.72;
+const GLYPH_GAP = 0.17;
+const pdfTextWidth = (h) => h * (GLYPH_W * 3 + GLYPH_GAP * 2);
+
 class Bitmap {
   constructor(size) {
     this.size = size;
@@ -81,6 +86,46 @@ class Bitmap {
     }
   }
 
+  /**
+   * 'P' 'D' 'F' 세 글자를 사각형만으로 그린다.
+   *
+   * 아이콘 하나 만들자고 폰트 파일이나 글자 렌더러를 들이지는 않는다.
+   * ⚠ P·D 의 뚫린 구멍은 지우는 게 아니라 배경색으로 덮어 표현한다.
+   *   따라서 반드시 단색 배경(딱지) 위에서만 써야 한다.
+   */
+  glyph(ch, x, y, w, h, color, hole) {
+    const stem = w * 0.24; // 세로 기둥 굵기
+    const bar = h * 0.16; // 가로 획 굵기
+
+    if (ch === 'P' || ch === 'D') {
+      const bh = ch === 'P' ? h * 0.58 : h; // P 는 윗배만, D 는 전체
+      const outer = bh * (ch === 'P' ? 0.44 : 0.26);
+      const hw = w - stem * 2;
+      const hh = bh - bar * 2;
+      // ⚠ 속구멍 반지름을 제 크기의 절반까지 키우면 구멍이 슬릿으로 찌그러진다.
+      const inner = Math.min(outer - bar, hw * 0.4, hh * 0.4);
+
+      this.roundRect(x, y, w, bh, outer, color);
+      this.roundRect(x + stem, y + bar, hw, hh, Math.max(0, inner), hole);
+    } else if (ch === 'F') {
+      this.roundRect(x, y, w, bar, 0, color); // 윗줄
+      this.roundRect(x, y + (h - bar) * 0.46, w * 0.78, bar, 0, color); // 가운뎃줄
+    }
+
+    // 세로 기둥을 마지막에 얹어야 둥근 왼쪽 모서리를 덮어 각이 산다
+    this.roundRect(x, y, stem, h, 0, color);
+  }
+
+  /** cx 를 가운데로 하는 'PDF' */
+  pdfText(cx, y, h, color, hole) {
+    const gw = h * GLYPH_W;
+    let x = cx - pdfTextWidth(h) / 2;
+    for (const ch of 'PDF') {
+      this.glyph(ch, x, y, gw, h, color, hole);
+      x += gw + h * GLYPH_GAP;
+    }
+  }
+
   /** 굵기가 있는 직선 */
   line([x1, y1], [x2, y2], color, thickness = 1) {
     const len = Math.hypot(x2 - x1, y2 - y1);
@@ -125,7 +170,12 @@ class Bitmap {
   }
 }
 
-/** 문서 + 도장 모양의 아이콘 */
+/**
+ * 프로그램 아이콘 — 남색 바탕에 문서, 그 아래 붉은 PDF 딱지.
+ *
+ * 16px 까지 줄어들어도 'PDF' 만은 읽혀야 해서, 잔무늬(본문 줄)는 줄이고
+ * 딱지를 최대한 크게 잡았다.
+ */
 function drawIcon(size, { maskable = false } = {}) {
   const bmp = new Bitmap(size);
   const u = size / 100; // 100 기준 단위
@@ -136,26 +186,27 @@ function drawIcon(size, { maskable = false } = {}) {
   if (maskable) bmp.roundRect(0, 0, size, size, 0, NAVY);
 
   // 종이
-  const pw = u * 40;
-  const ph = u * 52;
-  const px = (size - pw) / 2 - u * 4;
-  const py = (size - ph) / 2 - u * 3;
-  bmp.roundRect(px, py, pw, ph, u * 3, PAPER);
+  const pw = u * 50;
+  const ph = u * 58;
+  const px = (size - pw) / 2;
+  const py = (size - ph) / 2 - u * 6;
+  bmp.roundRect(px, py, pw, ph, u * 4, PAPER);
 
-  // 본문 줄
-  for (let i = 0; i < 5; i++) {
-    const lineY = py + u * 10 + i * u * 8;
-    const lineW = i === 4 ? pw * 0.45 : pw * 0.68;
-    bmp.roundRect(px + u * 6, lineY, lineW, u * 3.4, u * 1.7, INK);
+  // 본문 줄 — 위쪽에만 몇 줄 (아래는 딱지가 덮는다)
+  for (let i = 0; i < 3; i++) {
+    const lineW = i === 2 ? pw * 0.42 : pw * 0.66;
+    bmp.roundRect(px + u * 7, py + u * 9 + i * u * 9, lineW, u * 3.6, u * 1.8, INK);
   }
 
-  // 결재 도장
-  const cx = px + pw + u * 3;
-  const cy = py + ph - u * 8;
-  const r = u * 15;
-  bmp.circle(cx, cy, r + u * 2.4, PAPER); // 흰 테두리로 종이와 분리
-  bmp.circle(cx, cy, r, STAMP, { thickness: u * 3.4 });
-  bmp.circle(cx, cy, r * 0.42, STAMP);
+  // PDF 딱지
+  const th = u * 15; // 글자 높이
+  const bw = pdfTextWidth(th) + u * 9;
+  const bh = th + u * 9;
+  const bx = (size - bw) / 2;
+  const by = py + ph - bh * 0.5;
+  bmp.roundRect(bx - u * 1.6, by - u * 1.6, bw + u * 3.2, bh + u * 3.2, u * 5, NAVY); // 종이와 분리
+  bmp.roundRect(bx, by, bw, bh, u * 4, STAMP);
+  bmp.pdfText(size / 2, by + (bh - th) / 2, th, PAPER, STAMP);
 
   return bmp.toPng();
 }
@@ -176,7 +227,7 @@ function crc32(buf) {
  * PDF 파일용 아이콘 — 탐색기에서 PDF 파일에 붙는다.
  *
  * 프로그램 아이콘(진한 남색 사각형)과 달리 "문서"처럼 보여야 한다.
- * 흰 종이 + 접힌 모서리 + 우리 도장 표식으로, 파일이 무엇이고 무엇으로 열리는지 함께 알린다.
+ * 흰 종이 + 접힌 모서리 + 붉은 PDF 딱지로, 파일이 무엇인지 한눈에 알린다.
  */
 function drawFileIcon(size) {
   const bmp = new Bitmap(size);
@@ -214,16 +265,17 @@ function drawFileIcon(size) {
 
   // 본문 줄 몇 개
   for (let i = 0; i < 3; i++) {
-    bmp.roundRect(x + u * 9, y + u * 34 + i * u * 10, w - u * 18 - (i === 2 ? u * 14 : 0), u * 3.6, u * 1.8, [205, 212, 222]);
+    bmp.roundRect(x + u * 9, y + u * 30 + i * u * 9, w - u * 18 - (i === 2 ? u * 14 : 0), u * 3.4, u * 1.7, [205, 212, 222]);
   }
 
-  // 우리 표식 — 붉은 도장
-  const sx = x + w - u * 6;
-  const sy = y + h - u * 10;
-  const r = u * 17;
-  bmp.circle(sx, sy, r + u * 3, PAGE);
-  bmp.circle(sx, sy, r, STAMP, { thickness: u * 4 });
-  bmp.circle(sx, sy, r * 0.4, STAMP);
+  // PDF 딱지 — 아크로뱃처럼 왼쪽 아래에 살짝 걸치게
+  const th = u * 15;
+  const bw = pdfTextWidth(th) + u * 8;
+  const bh = th + u * 8;
+  const bx = x - u * 5;
+  const by = y + h - bh - u * 7;
+  bmp.roundRect(bx, by, bw, bh, u * 3.5, STAMP);
+  bmp.pdfText(bx + bw / 2, by + (bh - th) / 2, th, PAGE, STAMP);
 
   return bmp.toPng();
 }

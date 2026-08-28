@@ -1,4 +1,4 @@
-/* dhpdf — PDF 편집기 */
+/* iPDF — PDF 뷰어·편집기 */
 
 :root {
   --navy: #1e3a5f;
@@ -76,8 +76,9 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 8px 0; }
 .filebar__group { display: flex; align-items: center; gap: 6px; }
 .filebar__spacer { flex: 1 1 auto; min-width: 8px; }
 .filebar__brand {
-  display: grid; place-content: center; width: 25px; height: 25px; border-radius: 6px;
-  background: #fff; color: var(--navy); font-weight: 800; font-size: 14px;
+  display: grid; place-content: center; height: 25px; padding: 0 7px; border-radius: 6px;
+  background: #fff; color: var(--navy); font-weight: 800; font-size: 13px;
+  letter-spacing: -.2px; white-space: nowrap; flex: none;
 }
 .filebar__name {
   display: flex; align-items: center; gap: 5px; min-width: 0;
@@ -228,10 +229,8 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 8px 0; }
   height: 100%; overflow-y: auto; display: flex; flex-direction: column; align-items: center;
   justify-content: center; text-align: center; padding: 32px 20px 48px; gap: 4px;
 }
-.welcome__mark {
-  display: grid; place-content: center; width: 62px; height: 62px; border-radius: 15px;
-  background: var(--navy); color: #fff; font-size: 30px; font-weight: 800; margin-bottom: 14px;
-}
+/* 앱 아이콘을 그대로 쓴다 — 아이콘에 이미 PDF 표시가 들어 있다 */
+.welcome__mark { width: 76px; height: 76px; margin-bottom: 10px; }
 .welcome h1 { font-size: 26px; }
 .welcome__sub { color: var(--text-2); margin: 6px 0 22px; line-height: 1.7; }
 .welcome__actions { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }

@@ -1,5 +1,5 @@
 /**
- * dhpdf — PDF 뷰어·편집기.
+ * iPDF — PDF 뷰어·편집기.
  *
  * 앱 전체가 브라우저 안에서 돈다. 연 PDF는 어디로도 전송되지 않는다.
  */
@@ -91,8 +91,8 @@ async function showWelcome() {
 
   $('[data-stage-wrap]').innerHTML = html`
     <div class="welcome">
-      <div class="welcome__mark">결</div>
-      <h1>PDF 편집기</h1>
+      <img class="welcome__mark" src="/icons/icon-192.png" alt="">
+      <h1>iPDF</h1>
       <p class="welcome__sub">PDF를 열어 표시하고, 고치고, 저장합니다.<br>
         파일은 이 컴퓨터를 떠나지 않습니다.</p>
 

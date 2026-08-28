@@ -68,13 +68,13 @@ function showNextStep() {
     title: '설치했습니다',
     width: 560,
     body: html`
-      <p style="margin-top:0">이제 시작 메뉴에서 <b>PDF 편집기</b> 로 열 수 있습니다.</p>
+      <p style="margin-top:0">이제 시작 메뉴에서 <b>iPDF</b> 로 열 수 있습니다.</p>
 
       <p style="margin:16px 0 8px"><b>PDF를 더블클릭해서 바로 열려면</b> 한 번만 더 지정해 주세요.</p>
       <ol style="margin:0;padding-left:20px;line-height:2">
         <li>아무 PDF 파일에 <b>오른쪽 클릭</b></li>
         <li><b>연결 프로그램</b> → <b>다른 앱 선택</b></li>
-        <li>목록에서 <b>PDF 편집기</b> 를 고르고<br>
+        <li>목록에서 <b>iPDF</b> 를 고르고<br>
             <b>[항상 이 앱을 사용]</b> 을 체크</li>
       </ol>
 

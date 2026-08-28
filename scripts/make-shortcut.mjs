@@ -1,9 +1,9 @@
 /**
- * 바탕화면에 "PDF 편집기" 바로가기를 만든다.
+ * 바탕화면에 "iPDF" 바로가기를 만든다.
  *
  *   node scripts/make-shortcut.mjs
  *
- * PDF편집기.bat 을 가리키는 평범한 바로가기(.lnk) 하나를 만들 뿐이다.
+ * iPDF.bat 을 가리키는 평범한 바로가기(.lnk) 하나를 만들 뿐이다.
  * 필요 없으면 바탕화면에서 그냥 지우면 된다.
  */
 import { existsSync } from 'node:fs';
@@ -13,8 +13,9 @@ import path from 'node:path';
 import os from 'node:os';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-const TARGET = path.join(ROOT, 'PDF편집기.bat');
-const LINK = path.join(os.homedir(), 'Desktop', 'PDF 편집기.lnk');
+const TARGET = path.join(ROOT, 'iPDF.bat');
+const LINK = path.join(os.homedir(), 'Desktop', 'iPDF.lnk');
+const OLD_LINK = path.join(os.homedir(), 'Desktop', 'PDF 편집기.lnk'); // 이름을 바꾸기 전 것
 
 if (process.platform !== 'win32') {
   console.error('Windows 전용입니다.');
@@ -39,6 +40,12 @@ try {
 
   console.log(`\n  바탕화면에 바로가기를 만들었습니다.\n    ${LINK}\n`);
   console.log('  지우려면 바탕화면에서 그냥 삭제하면 됩니다.\n');
+
+  // 옛 이름의 바로가기는 없어진 파일을 가리키므로 더는 열리지 않는다.
+  // 남의 바탕화면 파일을 말없이 지우지는 않고, 알려만 준다.
+  if (existsSync(OLD_LINK)) {
+    console.log(`  [알림] 예전 바로가기는 이제 열리지 않습니다. 지워 주세요.\n    ${OLD_LINK}\n`);
+  }
 } catch (e) {
   console.error('바로가기를 만들지 못했습니다:', e.message);
   console.error(`직접 만드시려면 이 파일의 바로가기를 만드세요:\n  ${TARGET}`);

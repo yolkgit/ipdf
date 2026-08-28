@@ -1,10 +1,10 @@
 @echo off
 chcp 65001 >nul
 cd /d "%~dp0"
-title PDF Editor
+title iPDF
 
 echo.
-echo   PDF 편집기를 시작합니다...
+echo   iPDF 를 시작합니다...
 echo.
 
 where node >nul 2>nul

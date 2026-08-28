@@ -1,6 +1,6 @@
 {
-  "name": "dhpdf PDF 편집기",
-  "short_name": "PDF 편집기",
+  "name": "iPDF",
+  "short_name": "iPDF",
   "description": "PDF를 열어 표시하고 고쳐 저장합니다. 파일은 이 컴퓨터를 떠나지 않습니다.",
   "lang": "ko",
   "start_url": "/",

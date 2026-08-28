@@ -2,6 +2,9 @@
  * IndexedDB 열기 — 최근 파일과 서명·도장 보관함이 같은 DB를 나눠 쓴다.
  * 저장소를 새로 추가하려면 VERSION 을 올리고 onupgradeneeded 에 한 줄 더한다.
  */
+// ⚠ 앱 이름을 iPDF 로 바꿨어도 이 값은 그대로 둔다.
+//   여기를 고치면 브라우저가 빈 DB를 새로 만들어, 이미 등록해 둔 서명·도장과
+//   최근 파일 목록이 통째로 사라진 것처럼 보인다. (stamplib.js 의 localStorage 키도 마찬가지)
 const DB_NAME = 'dhpdf';
 const VERSION = 2;
 

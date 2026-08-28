@@ -54,10 +54,12 @@ const server = createServer((req, res) => {
 
   res.setHeader('Content-Type', TYPES[ext] ?? 'application/octet-stream');
   res.setHeader('X-Content-Type-Options', 'nosniff');
-  // 라이브러리·폰트는 오래 캐시, 앱 코드는 매번 확인
+  // 라이브러리·폰트는 오래 캐시, 앱 코드는 매번 확인.
+  // ⚠ 아이콘은 여기 넣으면 안 된다 — 판(version)을 고정한 라이브러리와 달리 우리가 고쳐 그리는
+  //   그림이라, immutable 로 묶으면 새로 만들어도 1년 동안 옛 아이콘이 나온다.
   res.setHeader(
     'Cache-Control',
-    /^\/(vendor|fonts|icons)\//.test(pathname) ? 'public, max-age=31536000, immutable' : 'no-cache',
+    /^\/(vendor|fonts)\//.test(pathname) ? 'public, max-age=31536000, immutable' : 'no-cache',
   );
   // pdf.js 워커·WASM 이 쓰는 SharedArrayBuffer 대비 (없어도 동작하지만 있으면 더 빠르다)
   res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
@@ -69,7 +71,7 @@ const server = createServer((req, res) => {
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`\n  dhpdf PDF 편집기\n`);
+  console.log(`\n  iPDF — PDF 뷰어·편집기\n`);
   console.log(`  → http://localhost:${PORT}\n`);
   console.log(`  PDF 파일은 서버로 전송되지 않습니다. 모든 작업은 브라우저 안에서 이뤄집니다.\n`);
 });

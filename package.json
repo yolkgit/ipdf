@@ -1,9 +1,9 @@
 {
-  "name": "dhpdf",
-  "version": "2.0.0",
+  "name": "ipdf",
+  "version": "2.1.0",
   "private": true,
   "type": "module",
-  "description": "PDF 뷰어·편집기 — 내 PC의 PDF를 열어 표시하고 고쳐 저장합니다",
+  "description": "iPDF — 내 PC의 PDF를 열어 표시하고 고쳐 저장합니다",
   "scripts": {
     "start": "node server.js",
     "vendor": "node scripts/vendor.js",
