@@ -186,19 +186,16 @@ devDependencies 가 100MB 가까이 필요하지만 `server.js` 는 Node 내장 
 | 앱으로 설치 (PWA) | ✅ | ❌ |
 | 오프라인 사용 | ✅ | ❌ |
 
-nginx 를 쓴다면 이 정도면 됩니다.
+nginx 설정은 `deploy/nginx/ipdf.soritok.com.conf` 에 있습니다.
 
-```nginx
-location / {
-    proxy_pass http://127.0.0.1:3009;
-    proxy_set_header Host              $host;
-    proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
-    proxy_set_header X-Forwarded-Proto $scheme;
-
-    # 10MB 넘는 PDF 도 다루므로 넉넉히
-    client_max_body_size 100m;
-}
+```bash
+sudo cp deploy/nginx/ipdf.soritok.com.conf /etc/nginx/sites-available/ipdf.soritok.com
+sudo ln -s /etc/nginx/sites-available/ipdf.soritok.com /etc/nginx/sites-enabled/
+sudo nginx -t && sudo systemctl reload nginx
+sudo certbot --nginx -d ipdf.soritok.com
 ```
+
+설정에는 80 포트만 적혀 있습니다. `certbot --nginx` 가 443 블록과 80→443 넘김을 알아서 덧붙입니다.
 
 Caddy 라면 `내도메인 { reverse_proxy 127.0.0.1:3009 }` 한 줄이면 HTTPS 까지 자동입니다.
 

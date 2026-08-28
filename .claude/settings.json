@@ -1,0 +1,9 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(ssh dhind@61.35.3.148:*)",
+      "Bash(cd:*)",
+      "Bash(git:*)"
+    ]
+  }
+}
