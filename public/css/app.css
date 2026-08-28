@@ -473,10 +473,26 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 8px 0; }
   .annot__del { width: 25px; height: 25px; font-size: 14px; }
 }
 
+/*
+ * 인쇄.
+ *
+ * 인쇄 단추는 저장본과 똑같은 PDF를 만들어 그걸 인쇄한다 (main.js 의 printDocument).
+ * 아래 규칙은 브라우저 메뉴로 이 화면을 직접 인쇄할 때만 쓰인다.
+ *
+ * ⚠ .annotLayer 를 숨기면 안 된다.
+ *    도장·서명·수정이 전부 그 안에 들어 있어서, 숨기면 인쇄물에서 통째로 사라진다.
+ *    걷어낼 것은 손잡이·삭제단추 같은 편집용 장식뿐이다.
+ */
 @media print {
-  .filebar, .toolbar, .statusbar, .thumbs, .annotLayer, .textLayer { display: none !important; }
+  .filebar, .toolbar, .statusbar, .thumbs, .textLayer { display: none !important; }
+  .annot__handle, .annot__del, .annot__rotate, .annot--textedit-src { display: none !important; }
+  .annot { outline: none !important; box-shadow: none !important; }
+
   .app { display: block; height: auto; }
   .docarea { display: block; }
   .stage { overflow: visible; padding: 0; }
   .pagewrap { margin: 0; page-break-after: always; box-shadow: none; }
+
+  /* '배경 그래픽'을 꺼도 도장·형광펜 색이 나오도록 */
+  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }

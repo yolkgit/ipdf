@@ -37,6 +37,14 @@ export const loadFullFont = () =>
   }));
 
 /**
+ * 원본 폰트를 가져오는 방법을 갈아끼운다 (useHarfbuzz 와 같은 이유).
+ * Node 테스트에서 저장·인쇄 경로를 통째로 돌려보기 위해 필요하다.
+ */
+export function useFullFont(loader) {
+  fontPromise = loader();
+}
+
+/**
  * @param {ArrayBuffer|Uint8Array} originalFont
  * @param {string} text 남길 글자들
  * @returns {Promise<Uint8Array>} 잘라낸 TTF

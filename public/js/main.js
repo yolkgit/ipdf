@@ -403,6 +403,69 @@ async function pageMenu() {
   }
 }
 
+/**
+ * 인쇄.
+ *
+ * 화면을 그대로 찍어 내보내면 세 가지가 어긋난다 — 해상도가 화면 배율에 묶이고,
+ * 용지 크기가 맞지 않고, 넣은 표시가 빠진다.
+ * 그래서 저장할 때와 똑같은 PDF를 만들어 그걸 인쇄한다.
+ * 페이지 크기가 PDF 안에 그대로 들어 있어 용지에 정확히 맞고, 도장·서명·수정도 함께 나온다.
+ */
+async function printDocument() {
+  if (!doc.bytes) return;
+  const status = $('[data-status-msg]');
+
+  let url = null;
+  try {
+    const bytes = await buildPdf(doc.bytes, editor.toPayload(), {
+      onProgress: (s) => { status.textContent = `인쇄 준비 — ${s}`; },
+    });
+    url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+
+    // 보이지 않는 창에 PDF를 띄우고 그 창을 인쇄한다
+    const frame = document.createElement('iframe');
+    frame.style.cssText = 'position:fixed;right:0;bottom:0;width:1px;height:1px;opacity:0;border:0';
+    frame.src = url;
+    document.body.appendChild(frame);
+
+    const opened = await new Promise((resolve) => {
+      // 늦게 도착한 load 가 인쇄를 한 번 더 부르지 않도록 한쪽만 이기게 한다
+      let done = false;
+      const settle = (v) => { if (done) return; done = true; resolve(v); };
+
+      frame.addEventListener('load', () => {
+        if (done) return;
+        try {
+          frame.contentWindow.focus();
+          frame.contentWindow.print();
+          settle(true);
+        } catch {
+          settle(false); // PDF 보기 창을 못 여는 브라우저가 있다
+        }
+      }, { once: true });
+
+      setTimeout(() => settle(false), 8000); // 아예 안 뜨면 다른 길로
+    });
+
+    if (!opened) {
+      // 새 탭으로 열어 주면 브라우저의 PDF 화면에서 인쇄할 수 있다
+      window.open(url, '_blank');
+      toast('새 탭에서 열었습니다. 그 화면에서 인쇄해 주세요.');
+    }
+
+    // 인쇄 대화상자가 떠 있는 동안 없애면 안 되므로 넉넉히 두었다 치운다
+    setTimeout(() => {
+      frame.remove();
+      URL.revokeObjectURL(url);
+    }, 120_000);
+  } catch (e) {
+    if (url) URL.revokeObjectURL(url);
+    toastError(e);
+  } finally {
+    updateStatus();
+  }
+}
+
 /** 쪽 패널에서 고른 페이지에 대한 작업 */
 async function handlePageAction(action, pages, extra = {}) {
   if (!doc.bytes || !pages.length) return;
@@ -538,7 +601,7 @@ function wireChrome() {
         case 'pages': await pageMenu(); break;
         case 'stamps': await openStampSettings(); break;
         case 'info': await showInfo(); break;
-        case 'print': window.print(); break;
+        case 'print': await printDocument(); break;
         case 'zoom-in': await viewer?.zoomBy(1.2).then(() => editor.renderAll()); break;
         case 'zoom-out': await viewer?.zoomBy(1 / 1.2).then(() => editor.renderAll()); break;
         case 'fit-width': await viewer?.setZoom('fit-width').then(() => editor.renderAll()); break;
@@ -631,7 +694,7 @@ function wireShortcuts() {
       z: () => (e.shiftKey ? history?.redo() : history?.undo())?.catch(toastError),
       y: () => history?.redo()?.catch(toastError),
       f: () => findInDoc(),
-      p: () => window.print(),
+      p: () => printDocument(),
       '=': () => viewer?.zoomBy(1.2).then(() => editor.renderAll()),
       '+': () => viewer?.zoomBy(1.2).then(() => editor.renderAll()),
       '-': () => viewer?.zoomBy(1 / 1.2).then(() => editor.renderAll()),
