@@ -162,4 +162,19 @@ public/
       signpad.js          손글씨 서명 · 이름 도장
 ```
 
-글꼴: Noto Sans KR (SIL Open Font License, `public/fonts/OFL-NotoSansKR.txt`)
+## 라이선스
+
+이 프로그램은 **MIT 라이선스**입니다 (`LICENSE`). 자유롭게 쓰고 고치고 배포하셔도 됩니다.
+
+함께 담겨 배포되는 것들은 각자의 라이선스를 따릅니다.
+
+| | 라이선스 | 위치 |
+|---|---|---|
+| Noto Sans KR (글꼴) | SIL Open Font License 1.1 | `public/fonts/OFL-NotoSansKR.txt` |
+| pdf.js | Apache License 2.0 | `public/vendor/pdfjs/` |
+| pdf-lib | MIT | — |
+| fontkit (`@pdf-lib/fontkit`) | MIT | — |
+| harfbuzzjs (`hb-subset.wasm`) | MIT / HarfBuzz "Old MIT" | — |
+
+`public/vendor/` 는 저장소에 담지 않고 `npm install` 때 `node_modules` 에서 복사해 옵니다
+(`scripts/vendor.js`). 각 라이선스 원문은 그 과정에서 함께 복사됩니다.

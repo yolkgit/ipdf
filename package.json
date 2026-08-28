@@ -4,6 +4,8 @@
   "private": true,
   "type": "module",
   "description": "iPDF — 내 PC의 PDF를 열어 표시하고 고쳐 저장합니다",
+  "license": "MIT",
+  "repository": { "type": "git", "url": "git+https://github.com/yolkgit/ipdf.git" },
   "scripts": {
     "start": "node server.js",
     "vendor": "node scripts/vendor.js",
