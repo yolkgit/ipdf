@@ -1,0 +1,28 @@
+# 이미지에 넣지 않을 것들.
+# public/vendor 는 빌드 중에 새로 만들므로 내 PC 것을 들고 가지 않는다
+# (그래야 어디서 빌드해도 같은 결과가 나온다).
+node_modules
+public/vendor
+
+.git
+.gitignore
+.claude
+
+test
+scripts/make-icons.mjs
+scripts/make-shortcut.mjs
+scripts/setup-windows.mjs
+scripts/set-pdf-icon.mjs
+scripts/.pdf-icon-backup.json
+
+Dockerfile
+.dockerignore
+docker-compose.yml
+README.md
+*.log
+*.bat
+sample.pdf
+sample.png
+rotate.png
+.DS_Store
+Thumbs.db

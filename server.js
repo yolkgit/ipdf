@@ -65,6 +65,15 @@ const server = createServer((req, res) => {
   res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
   res.setHeader('Cross-Origin-Embedder-Policy', 'credentialless');
 
+  // 공개 서버용 최소 방어.
+  // 남의 사이트에 이 화면을 끼워 넣고 사용자가 연 PDF 를 가로채지 못하게 막고(frame-ancestors),
+  // 다른 곳으로 이동할 때 무엇을 보고 있었는지 알리지 않는다.
+  res.setHeader('Content-Security-Policy', "frame-ancestors 'none'");
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  // 이 앱은 위치·카메라·마이크를 쓰지 않는다
+  res.setHeader('Permissions-Policy', 'geolocation=(), camera=(), microphone=(), interest-cohort=()');
+
   createReadStream(target)
     .on('error', () => res.writeHead(500).end('Read error'))
     .pipe(res);
