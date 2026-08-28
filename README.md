@@ -162,6 +162,46 @@ public/
       signpad.js          손글씨 서명 · 이름 도장
 ```
 
+## 서버에 올리기 (Docker)
+
+```bash
+git clone https://github.com/yolkgit/ipdf.git ~/ipdf
+cd ~/ipdf
+cp .env.example .env          # 포트가 겹치면 여기서 바꾼다
+docker compose up -d --build
+```
+
+이미지는 2단계로 만들어집니다. 브라우저용 라이브러리(`public/vendor`)를 뽑는 데는
+devDependencies 가 100MB 가까이 필요하지만 `server.js` 는 Node 내장 모듈만 쓰므로,
+실행용 이미지에는 `node_modules` 가 들어가지 않습니다.
+
+### ⚠ 반드시 HTTPS 뒤에 두세요
+
+평문 HTTP 로 열면 브라우저가 **보안 컨텍스트로 보지 않아** 이 앱의 핵심 기능이 막힙니다.
+
+| 기능 | HTTPS | 평문 HTTP |
+|---|---|---|
+| 열기 · 편집 · 인쇄 | ✅ | ✅ |
+| **Ctrl+S 원본 덮어쓰기** | ✅ | ❌ 내려받기로 대체 |
+| 앱으로 설치 (PWA) | ✅ | ❌ |
+| 오프라인 사용 | ✅ | ❌ |
+
+nginx 를 쓴다면 이 정도면 됩니다.
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:3009;
+    proxy_set_header Host              $host;
+    proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+
+    # 10MB 넘는 PDF 도 다루므로 넉넉히
+    client_max_body_size 100m;
+}
+```
+
+Caddy 라면 `내도메인 { reverse_proxy 127.0.0.1:3009 }` 한 줄이면 HTTPS 까지 자동입니다.
+
 ## 라이선스
 
 이 프로그램은 **MIT 라이선스**입니다 (`LICENSE`). 자유롭게 쓰고 고치고 배포하셔도 됩니다.
