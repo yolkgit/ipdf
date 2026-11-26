@@ -13,3 +13,6 @@ scripts/.pdf-icon-backup.json
 sample.pdf
 sample.png
 rotate.png
+
+# Rust 판 빌드 산출물
+rust/target/

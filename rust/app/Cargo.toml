@@ -1,0 +1,18 @@
+[package]
+name = "ipdf-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "ipdf"
+path = "src/main.rs"
+
+[dependencies]
+ipdf-core = { path = "../core" }
+eframe.workspace = true
+egui.workspace = true
+rfd.workspace = true
+image.workspace = true
