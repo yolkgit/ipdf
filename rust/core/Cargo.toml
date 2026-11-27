@@ -5,8 +5,15 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish = false
+build = "build.rs"
 
 [dependencies]
 pdfium-render.workspace = true
 image.workspace = true
 thiserror.workspace = true
+
+[features]
+default = []
+# PDFium 을 실행 파일 안에 넣는다 (받는 사람은 파일 하나만 있으면 된다).
+# 넣을 파일은 IPDF_EMBED_PDFIUM 환경변수로 알려 준다.
+embed-pdfium = []

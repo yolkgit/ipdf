@@ -56,7 +56,31 @@
 
 ---
 
-## Windows 에서 빌드하기
+## 그냥 받아서 쓰기 (빌드 안 함)
+
+**[Releases 페이지](https://github.com/yolkgit/ipdf/releases)에서 파일 하나만 받으면 됩니다.**
+
+| 쓰는 곳 | 받을 파일 |
+|---|---|
+| Windows 10 · 11 (64비트) | `ipdf-windows-x64.exe` |
+| 리눅스 (x64) | `ipdf-linux-x64` |
+
+설치 프로그램도, 런타임도, 따로 챙길 DLL 도 없습니다. **PDF 엔진이 실행 파일 안에
+들어 있습니다.** 두 번 눌러 실행하고, PDF 를 창으로 끌어다 놓으세요.
+
+> 처음 실행할 때 PDF 엔진을 한 번 꺼내 두므로 조금 느릴 수 있습니다
+> (`%LOCALAPPDATA%\ipdf\`). 그다음부터는 바로 뜹니다.
+
+릴리스에 올라온 파일은 **진짜 Windows 에서 빌드**되고, 라이브러리가 하나도 없는
+빈 자리에서 PDF 를 열어 보는 것까지 확인한 뒤 올라갑니다
+(`.github/workflows/rust-release.yml`).
+
+PDF 를 늘 이 프로그램으로 열려면 — PDF 파일 오른쪽 클릭 → **연결 프로그램** →
+**다른 앱 선택** → 받은 파일을 고르고 **항상** 체크. 아이콘도 함께 바뀝니다.
+
+---
+
+## 직접 빌드하기 (Windows)
 
 ### 1. Rust 설치 (한 번만)
 
@@ -100,6 +124,18 @@ set IPDF_PDFIUM_PATH=D:\lib\pdfium.dll
 ### 4. 실행
 
 `ipdf.exe` 를 더블클릭하거나, PDF 파일을 끌어다 놓으세요.
+
+### 파일 하나로 만들기 (DLL 을 안에 넣기)
+
+DLL 을 따로 들고 다니기 싫으면 실행 파일 안에 넣을 수 있습니다.
+
+```cmd
+set IPDF_EMBED_PDFIUM=C:\받은곳\bin\pdfium.dll
+cargo build --release --features embed-pdfium
+```
+
+이러면 `ipdf.exe` 하나만 복사해도 됩니다 (약 13MB). 처음 실행할 때
+`%LOCALAPPDATA%\ipdf\` 에 한 번 꺼내 두고 그다음부터는 그것을 씁니다.
 
 ### 5. PDF 를 이 프로그램으로 열리게 (선택)
 

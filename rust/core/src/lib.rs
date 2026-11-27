@@ -99,6 +99,13 @@ pub fn find_pdfium() -> Result<PathBuf> {
         tried.push(format!("    {}", c.display()));
     }
 
+    // 밖에서 못 찾았으면, 실행 파일 안에 넣어 둔 것을 꺼내 쓴다
+    match embedded::extract() {
+        Ok(Some(p)) => return Ok(p),
+        Ok(None) => {}
+        Err(e) => tried.push(format!("    (실행 파일에 넣어 둔 것을 꺼내지 못했습니다: {e})")),
+    }
+
     Err(Error::PdfiumNotFound(tried.join("\n")))
 }
 
@@ -215,4 +222,82 @@ mod tests {
             None => std::env::remove_var(key),
         }
     }
+}
+
+/// 실행 파일 안에 넣어 둔 PDFium.
+///
+/// `embed-pdfium` 기능으로 빌드하면 라이브러리가 실행 파일 안에 들어간다.
+/// 처음 실행할 때 한 번 꺼내 두고, 그다음부터는 꺼내 둔 것을 그대로 쓴다.
+mod embedded {
+    use std::path::PathBuf;
+
+    const BYTES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/pdfium.bin"));
+
+    /// 꺼내 둘 곳. 쓰기 권한이 있고, 프로그램을 지워도 남아 있어도 괜찮은 자리.
+    fn cache_dir() -> Option<PathBuf> {
+        let base = if cfg!(target_os = "windows") {
+            std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
+        } else {
+            std::env::var_os("XDG_CACHE_HOME")
+                .map(PathBuf::from)
+                .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
+        }?;
+        Some(base.join("ipdf"))
+    }
+
+    fn file_name() -> String {
+        // 크기를 이름에 넣어 둔다 — 프로그램을 새로 받으면 라이브러리도 새로 꺼내진다
+        let ext = if cfg!(target_os = "windows") {
+            "dll"
+        } else if cfg!(target_os = "macos") {
+            "dylib"
+        } else {
+            "so"
+        };
+        format!("pdfium-{}.{ext}", BYTES.len())
+    }
+
+    /// 넣어 둔 것이 있으면 꺼내서 그 경로를 돌려준다. 없으면 `None`.
+    pub fn extract() -> std::io::Result<Option<PathBuf>> {
+        if BYTES.is_empty() {
+            return Ok(None); // 기능을 끄고 빌드한 경우
+        }
+        let Some(dir) = cache_dir() else {
+            return Ok(None);
+        };
+        std::fs::create_dir_all(&dir)?;
+        let path = dir.join(file_name());
+
+        // 이미 같은 크기로 꺼내져 있으면 그대로 쓴다 (시작이 빨라진다)
+        if path.metadata().map(|m| m.len() as usize == BYTES.len()).unwrap_or(false) {
+            return Ok(Some(path));
+        }
+
+        // 쓰다 말면 깨진 파일이 남으므로, 옆에 쓰고 바꿔 넣는다
+        let tmp = dir.join(format!("{}.tmp{}", file_name(), std::process::id()));
+        std::fs::write(&tmp, BYTES)?;
+        match std::fs::rename(&tmp, &path) {
+            Ok(()) => {}
+            Err(e) => {
+                let _ = std::fs::remove_file(&tmp);
+                // 다른 프로그램이 같은 파일을 쓰고 있어 바꿔 넣지 못할 수 있다.
+                // 그때도 이미 온전한 파일이 있으면 그것을 쓴다.
+                if path.metadata().map(|m| m.len() as usize == BYTES.len()).unwrap_or(false) {
+                    return Ok(Some(path));
+                }
+                return Err(e);
+            }
+        }
+        Ok(Some(path))
+    }
+
+    /// 실행 파일 안에 라이브러리가 들어 있는지.
+    pub fn is_bundled() -> bool {
+        !BYTES.is_empty()
+    }
+}
+
+/// 실행 파일 하나로 돌아가는 빌드인지 (PDFium 을 안에 넣었는지).
+pub fn is_single_file_build() -> bool {
+    embedded::is_bundled()
 }

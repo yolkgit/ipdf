@@ -1,0 +1,150 @@
+# 네이티브 판(rust/)을 빌드해서 내려받을 수 있게 한다.
+#
+#   - 아무 때나: Actions 탭에서 "Run workflow" 를 눌러 돌린다.
+#       → 결과물은 그 실행 화면 아래 Artifacts 에서 받는다 (90일 보관)
+#   - 태그를 붙여 밀면 (예: git tag rust-v0.1.0 && git push origin rust-v0.1.0)
+#       → Releases 페이지에 올라가 누구나 바로 받을 수 있다
+#
+# 만들어지는 것은 **파일 하나**다. PDFium 을 실행 파일 안에 넣기 때문에
+# 받는 사람은 DLL 을 따로 챙기지 않아도 된다.
+
+name: iPDF 네이티브 판 빌드
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "rust-v*"
+
+permissions:
+  contents: write # 릴리스에 올리기 위해 필요
+
+env:
+  # 받는 사람이 아무것도 더 설치하지 않아도 되게, PDFium 을 실행 파일에 넣는다
+  PDFIUM_RELEASE: https://github.com/bblanchon/pdfium-binaries/releases/latest/download
+
+jobs:
+  build:
+    name: ${{ matrix.label }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            label: Windows (x64)
+            pdfium: pdfium-win-x64.tgz
+            lib: bin/pdfium.dll
+            bin: ipdf.exe
+            asset: ipdf-windows-x64.exe
+          - os: ubuntu-latest
+            label: Linux (x64)
+            pdfium: pdfium-linux-x64.tgz
+            lib: lib/libpdfium.so
+            bin: ipdf
+            asset: ipdf-linux-x64
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust 준비
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: 빌드 캐시
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+
+      - name: 리눅스 빌드에 필요한 것 (창·입력 라이브러리)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
+            libxkbcommon-x11-0 libxcb-xkb1 libgtk-3-dev \
+            libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev
+
+      - name: PDFium 내려받기
+        shell: bash
+        run: |
+          mkdir -p pdfium
+          curl -sSL -o pdfium.tgz "$PDFIUM_RELEASE/${{ matrix.pdfium }}"
+          tar xzf pdfium.tgz -C pdfium
+          test -f "pdfium/${{ matrix.lib }}" || { echo "PDFium 을 찾지 못했습니다"; ls -R pdfium; exit 1; }
+          echo "PDFium 버전:"; cat pdfium/VERSION || true
+
+      - name: 테스트 (실제 PDF 까지 60개)
+        shell: bash
+        working-directory: rust
+        env:
+          IPDF_PDFIUM_PATH: ${{ github.workspace }}/pdfium/${{ matrix.lib }}
+          IPDF_TEST_PDF: ${{ github.workspace }}/rust/testdata/sample.pdf
+        run: cargo test --workspace
+
+      - name: 빌드 (PDFium 을 실행 파일에 넣는다)
+        shell: bash
+        working-directory: rust
+        env:
+          IPDF_EMBED_PDFIUM: ${{ github.workspace }}/pdfium/${{ matrix.lib }}
+        run: cargo build --release --features embed-pdfium --example probe --bins
+
+      - name: 파일 하나로 정말 도는지 확인
+        shell: bash
+        run: |
+          # 라이브러리가 하나도 없는 빈 자리에서 돌려 본다.
+          # 안에 넣어 둔 PDFium 이 꺼내져야 PDF 가 열린다.
+          mkdir -p check && cd check
+          cp "../rust/target/release/examples/probe${{ runner.os == 'Windows' && '.exe' || '' }}" .
+          cp ../rust/testdata/sample.pdf .
+          unset IPDF_PDFIUM_PATH
+          "./probe${{ runner.os == 'Windows' && '.exe' || '' }}" sample.pdf
+
+      - name: 이름 붙이기
+        shell: bash
+        run: cp "rust/target/release/${{ matrix.bin }}" "${{ matrix.asset }}"
+
+      - name: 결과물 올리기 (Actions 화면에서 받기)
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: ${{ matrix.asset }}
+          retention-days: 90
+
+      - name: 릴리스에 올리기 (태그를 밀었을 때만)
+        if: startsWith(github.ref, 'refs/tags/rust-v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ matrix.asset }}
+          name: iPDF 네이티브 판 ${{ github.ref_name }}
+          body: |
+            ## 받아서 바로 쓰는 iPDF (네이티브 판)
+
+            **파일 하나만 받으면 됩니다.** 설치 프로그램도, 런타임도, 따로 챙길 DLL 도 없습니다.
+            PDF 엔진(PDFium)이 실행 파일 안에 들어 있습니다.
+
+            | 쓰는 곳 | 받을 파일 |
+            |---|---|
+            | Windows 10 · 11 (64비트) | `ipdf-windows-x64.exe` |
+            | 리눅스 (x64) | `ipdf-linux-x64` |
+
+            ### 쓰는 법
+
+            1. 위에서 파일을 받습니다.
+            2. 두 번 눌러 실행합니다. (리눅스는 `chmod +x ipdf-linux-x64` 먼저)
+            3. PDF 를 창으로 끌어다 놓거나 '열기' 를 누릅니다.
+
+            PDF 를 늘 이 프로그램으로 열려면 — PDF 파일 오른쪽 클릭 →
+            연결 프로그램 → 다른 앱 선택 → 받은 파일을 고르고 '항상' 체크.
+            아이콘도 함께 바뀝니다.
+
+            ### 되는 것
+
+            보기(확대·회전·두 장씩) · 쪽 관리(돌리기·복제·지우기·빼내기·붙이기·순서
+            바꾸기) · 표시 넣기(도장·서명·글상자·펜·형광펜·네모) · 인쇄 · 저장
+
+            글상자는 한글이 됩니다. 시스템 글꼴을 PDF 안에 함께 넣으므로 다른
+            컴퓨터에서 열어도 깨지지 않습니다.
+
+            처음 실행하면 PDF 엔진을 한 번 꺼내 두므로 조금 느릴 수 있습니다.
+            그다음부터는 바로 뜹니다.
+
+            자세한 내용은 [`rust/README.md`](../blob/main/rust/README.md).
