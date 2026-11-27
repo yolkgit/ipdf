@@ -14,5 +14,8 @@ sample.pdf
 sample.png
 rotate.png
 
+# 다만 네이티브 판의 시험용 PDF 는 넣는다 — CI 에서 실제 PDF 테스트를 돌려야 한다
+!rust/testdata/sample.pdf
+
 # Rust 판 빌드 산출물
 rust/target/
