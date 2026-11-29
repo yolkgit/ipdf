@@ -103,6 +103,80 @@ fn 주석이_pdf_에_실제로_그려진다() {
     );
     eprintln!("  저장 후에도 남아 있음 OK");
 
+    // ── 도장(그림)이 PDF 에 들어가는지 ────────────────────────
+    {
+        // 가운데가 뚫린 붉은 네모 도장을 만든다
+        let mut stamp = image::RgbaImage::new(120, 120);
+        for (x, y, px) in stamp.enumerate_pixels_mut() {
+            let edge = x < 14 || x >= 106 || y < 14 || y >= 106;
+            *px = if edge {
+                image::Rgba([210, 30, 30, 255])
+            } else {
+                image::Rgba([0, 0, 0, 0]) // 속은 비운다
+            };
+        }
+        let stamp = image::DynamicImage::ImageRgba8(stamp);
+
+        let mut doc_s = Document::open(&sample, None).unwrap();
+        let plain = render::render(&doc_s, render::RenderRequest::new(0, 1.0)).unwrap();
+        let red_before = count_near(&plain, (210, 30, 30), 35);
+
+        let n = annot::flatten(
+            &mut doc_s,
+            &[Annot::Stamp {
+                page: 0,
+                rect: Rect::new(200.0, 300.0, 120.0, 120.0),
+                rotation_deg: 0.0,
+                image: stamp.clone(),
+            }],
+            &FontSource::Builtin,
+        )
+        .expect("도장을 넣지 못했다");
+        assert_eq!(n, 1);
+
+        let after = render::render(&doc_s, render::RenderRequest::new(0, 1.0)).unwrap();
+        let red_after = count_near(&after, (210, 30, 30), 35);
+        assert!(
+            red_after > red_before + 300,
+            "도장이 그려지지 않았다 ({red_before} → {red_after})"
+        );
+
+        // 저장했다 다시 열어도 남아 있어야 한다
+        let stamped = dir.join("도장.pdf");
+        doc_s.save_as(&stamped).expect("도장 저장 실패");
+        let re = Document::open(&stamped, None).expect("저장한 파일이 안 열린다");
+        let again = render::render(&re, render::RenderRequest::new(0, 1.0)).unwrap();
+        assert!(
+            count_near(&again, (210, 30, 30), 35) > red_before + 300,
+            "저장했더니 도장이 사라졌다"
+        );
+        render::render(&re, render::RenderRequest::new(0, 2.0))
+            .unwrap()
+            .save_png(dir.join("도장확인.png"))
+            .ok();
+        eprintln!("  도장 OK — 붉은 픽셀 {red_before} → {red_after}");
+
+        // 기울여 찍어도 들어간다
+        let mut doc_r = Document::open(&sample, None).unwrap();
+        annot::flatten(
+            &mut doc_r,
+            &[Annot::Stamp {
+                page: 0,
+                rect: Rect::new(200.0, 300.0, 120.0, 120.0),
+                rotation_deg: 20.0,
+                image: stamp,
+            }],
+            &FontSource::Builtin,
+        )
+        .expect("기울인 도장을 넣지 못했다");
+        let tilted = render::render(&doc_r, render::RenderRequest::new(0, 1.0)).unwrap();
+        assert!(
+            count_near(&tilted, (210, 30, 30), 35) > red_before + 300,
+            "기울인 도장이 안 보인다"
+        );
+        eprintln!("  기울인 도장 OK");
+    }
+
     // ── 한글 글상자는 글꼴이 없으면 미리 막는다 ───────────────
     let mut doc2 = Document::open(&sample, None).unwrap();
     let korean = vec![Annot::Text {

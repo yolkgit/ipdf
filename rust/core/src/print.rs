@@ -48,56 +48,113 @@ pub fn prepare(doc: &Document, annots: &[Annot], font: &FontSource) -> Result<Pa
     Ok(out)
 }
 
+/// 인쇄가 어떻게 처리됐는지.
+///
+/// 환경마다 되는 방법이 달라서, 어느 길로 갔는지 쓰는 사람에게 알려 준다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PrintOutcome {
+    /// 인쇄 명령이 들어갔다 (보통 인쇄 대화상자가 뜬다)
+    SentToPrinter,
+    /// 인쇄 명령이 막혀서, 기본 PDF 프로그램으로 열었다. 거기서 Ctrl+P 를 누르면 된다
+    OpenedInViewer,
+    /// 열지도 못해서 파일이 있는 폴더만 열었다
+    RevealedInFolder(PathBuf),
+}
+
+impl PrintOutcome {
+    /// 쓰는 사람에게 보여 줄 한 줄.
+    pub fn message(&self) -> String {
+        match self {
+            PrintOutcome::SentToPrinter => "인쇄를 보냈습니다. 인쇄 창이 뜨면 프린터를 고르세요.".into(),
+            PrintOutcome::OpenedInViewer => {
+                "인쇄 명령이 막혀서 PDF 프로그램으로 열었습니다. 그 창에서 Ctrl+P 를 누르세요.".into()
+            }
+            PrintOutcome::RevealedInFolder(p) => format!(
+                "자동 인쇄가 되지 않아 파일만 만들었습니다: {}  (이 파일을 열어 인쇄하세요)",
+                p.display()
+            ),
+        }
+    }
+}
+
+/// 명령 하나를 돌려 보고 성공했는지 알려 준다.
+fn try_run(program: &str, args: &[&str]) -> bool {
+    Command::new(program)
+        .args(args)
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+}
+
+/// PowerShell 명령에 파일 경로를 넣을 때 따옴표를 안전하게 처리한다.
+fn ps_quote(p: &Path) -> String {
+    p.display().to_string().replace('\'', "''")
+}
+
 /// 운영체제에 인쇄를 맡긴다.
 ///
-/// 보통은 인쇄 대화상자가 뜬다(운영체제와 기본 프로그램에 따라 다르다).
-/// 어떤 프린터로 보낼지, 몇 부 뽑을지는 그 창에서 고른다.
-pub fn send_to_printer(pdf: &Path) -> Result<()> {
+/// 한 가지 방법만 쓰지 않는다. 환경마다 되는 것이 달라서, 되는 것을 찾을 때까지
+/// 차례로 시도하고 **어느 길로 갔는지** 돌려준다.
+///
+/// 윈도우에서는
+///   1. 기본 PDF 프로그램에 '인쇄' 를 시킨다 (Print 동사)
+///   2. 막히면 그냥 열어 준다 — 그 창에서 Ctrl+P
+///   3. 그것도 막히면 파일 있는 폴더를 열어 준다
+pub fn send_to_printer(pdf: &Path) -> Result<PrintOutcome> {
     if !pdf.is_file() {
         return Err(Error::Save(format!("인쇄할 파일이 없습니다: {}", pdf.display())));
     }
 
-    let output = if cfg!(target_os = "windows") {
-        // PowerShell 은 윈도우에 늘 있다. Print 동사는 기본 PDF 프로그램을 거친다.
-        Command::new("powershell")
-            .args(["-NoProfile", "-Command"])
-            .arg(format!(
-                "Start-Process -FilePath '{}' -Verb Print",
-                pdf.display().to_string().replace('\'', "''")
-            ))
-            .output()
-    } else if cfg!(target_os = "macos") {
-        Command::new("lpr").arg(pdf).output()
-    } else {
-        Command::new("lp").arg(pdf).output()
-    };
+    if cfg!(target_os = "windows") {
+        let q = ps_quote(pdf);
 
-    match output {
-        Ok(o) if o.status.success() => Ok(()),
-        Ok(o) => {
-            let err = String::from_utf8_lossy(&o.stderr);
-            let hint = if cfg!(target_os = "windows") {
-                "PDF 를 여는 기본 프로그램이 지정되어 있는지 확인해 주세요."
-            } else {
-                "프린터가 설정되어 있는지 확인해 주세요 (lp 명령)."
-            };
-            Err(Error::Save(format!(
-                "인쇄를 보내지 못했습니다.\n  {hint}\n  {}",
-                err.trim()
-            )))
+        // 1) 인쇄 동사
+        if try_run(
+            "powershell",
+            &["-NoProfile", "-WindowStyle", "Hidden", "-Command",
+              &format!("Start-Process -FilePath '{q}' -Verb Print -ErrorAction Stop")],
+        ) {
+            return Ok(PrintOutcome::SentToPrinter);
         }
-        Err(e) => Err(Error::Save(format!(
-            "인쇄 명령을 실행하지 못했습니다: {e}\n  \
-             대신 '새 이름으로' 저장한 뒤 그 파일을 직접 인쇄해 주세요."
-        ))),
+
+        // 2) 기본 프로그램으로 열기 — 거기서 Ctrl+P
+        if try_run(
+            "powershell",
+            &["-NoProfile", "-WindowStyle", "Hidden", "-Command",
+              &format!("Start-Process -FilePath '{q}' -ErrorAction Stop")],
+        ) {
+            return Ok(PrintOutcome::OpenedInViewer);
+        }
+
+        // 3) 폴더라도 열어 준다 (explorer 는 성공해도 0 이 아닌 값을 낼 때가 있어 결과를 보지 않는다)
+        let _ = Command::new("explorer").arg(format!("/select,{}", pdf.display())).spawn();
+        return Ok(PrintOutcome::RevealedInFolder(pdf.to_path_buf()));
     }
+
+    if cfg!(target_os = "macos") {
+        if try_run("lpr", &[&pdf.display().to_string()]) {
+            return Ok(PrintOutcome::SentToPrinter);
+        }
+        if try_run("open", &[&pdf.display().to_string()]) {
+            return Ok(PrintOutcome::OpenedInViewer);
+        }
+        return Ok(PrintOutcome::RevealedInFolder(pdf.to_path_buf()));
+    }
+
+    // 리눅스
+    if try_run("lp", &[&pdf.display().to_string()]) {
+        return Ok(PrintOutcome::SentToPrinter);
+    }
+    if try_run("xdg-open", &[&pdf.display().to_string()]) {
+        return Ok(PrintOutcome::OpenedInViewer);
+    }
+    Ok(PrintOutcome::RevealedInFolder(pdf.to_path_buf()))
 }
 
-/// 준비부터 보내기까지 한 번에. 만든 임시 파일 경로를 돌려준다.
-pub fn print(doc: &Document, annots: &[Annot], font: &FontSource) -> Result<PathBuf> {
+/// 준비부터 보내기까지 한 번에.
+pub fn print(doc: &Document, annots: &[Annot], font: &FontSource) -> Result<PrintOutcome> {
     let file = prepare(doc, annots, font)?;
-    send_to_printer(&file)?;
-    Ok(file)
+    send_to_printer(&file)
 }
 
 #[cfg(test)]
@@ -108,5 +165,20 @@ mod tests {
     fn 없는_파일은_인쇄하지_않는다() {
         let e = send_to_printer(Path::new("/없는/파일.pdf")).unwrap_err();
         assert!(e.to_string().contains("인쇄할 파일이 없습니다"), "{e}");
+    }
+
+    #[test]
+    fn 어느_길로_갔는지_알려_준다() {
+        assert!(PrintOutcome::SentToPrinter.message().contains("인쇄를 보냈"));
+        assert!(PrintOutcome::OpenedInViewer.message().contains("Ctrl+P"));
+        let m = PrintOutcome::RevealedInFolder(PathBuf::from("/어딘가/문서.pdf")).message();
+        assert!(m.contains("문서.pdf"), "{m}");
+    }
+
+    #[test]
+    fn 따옴표가_든_경로도_안전하게_넘긴다() {
+        // PowerShell 안쪽 따옴표는 두 번 적어야 한다
+        let p = PathBuf::from("/tmp/It's a test.pdf");
+        assert_eq!(ps_quote(&p), "/tmp/It''s a test.pdf");
     }
 }

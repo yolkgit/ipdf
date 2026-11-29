@@ -94,6 +94,8 @@ struct App {
     dragging_annot: bool,
     stamps: StampLibrary,
     stamp_textures: HashMap<usize, egui::TextureHandle>,
+    /// 쪽에 찍어 둔 도장 그림. (너비, 높이, 바이트 수)로 같은 그림을 알아본다.
+    placed_stamp_textures: HashMap<(u32, u32, usize), egui::TextureHandle>,
     text_entry: Option<TextEntry>,
     /// 글상자에 쓸 글꼴 (한글을 넣으려면 있어야 한다)
     annot_font: FontSource,
@@ -131,6 +133,7 @@ impl App {
             dragging_annot: false,
             stamps,
             stamp_textures: HashMap::new(),
+            placed_stamp_textures: HashMap::new(),
             text_entry: None,
             annot_font,
             thumb_drag_from: None,
@@ -253,7 +256,15 @@ impl App {
         let Some(doc) = self.doc.as_ref() else { return };
         // 인쇄는 사본에 굽는다 — 화면의 표시는 그대로 남는다
         match print::print(doc, &self.annots, &self.annot_font) {
-            Ok(_) => self.status.info("인쇄를 보냈습니다. (표시를 넣은 사본으로 인쇄합니다)"),
+            // 어느 길로 처리됐는지 그대로 알려 준다 — 인쇄 창이 안 뜰 때 다음에 뭘 할지 알 수 있다
+            Ok(outcome) => {
+                let msg = outcome.message();
+                if matches!(outcome, print::PrintOutcome::SentToPrinter) {
+                    self.status.info(msg);
+                } else {
+                    self.status.error(msg); // 눈에 띄게 — 사람이 더 할 일이 있다
+                }
+            }
             Err(e) => self.status.error(format!("{e}")),
         }
     }
@@ -498,6 +509,51 @@ impl App {
         }
         self.textures.insert(key, handle.clone());
         Some(handle)
+    }
+
+    /// 이 쪽에 찍힌 도장들의 그림을 미리 텍스처로 올려 둔다.
+    ///
+    /// 그리는 중에는 텍스처를 만들 수 없어서(`&self` 뿐이다) 미리 해 둔다.
+    fn prepare_placed_stamps(&mut self, ctx: &egui::Context, page: usize) {
+        let keys: Vec<(u32, u32, usize)> = self
+            .annots
+            .iter()
+            .filter_map(|a| match a {
+                Annot::Stamp { page: p, image, .. } if *p == page => {
+                    Some((image.width(), image.height(), image.as_bytes().len()))
+                }
+                _ => None,
+            })
+            .collect();
+
+        for (i, a) in self.annots.iter().enumerate() {
+            let Annot::Stamp { page: p, image, .. } = a else { continue };
+            if *p != page {
+                continue;
+            }
+            let key = (image.width(), image.height(), image.as_bytes().len());
+            if self.placed_stamp_textures.contains_key(&key) {
+                continue;
+            }
+            let rgba = image.to_rgba8();
+            let img = egui::ColorImage::from_rgba_unmultiplied(
+                [rgba.width() as usize, rgba.height() as usize],
+                rgba.as_raw(),
+            );
+            let h = ctx.load_texture(format!("placed-stamp-{i}"), img, egui::TextureOptions::LINEAR);
+            self.placed_stamp_textures.insert(key, h);
+        }
+
+        // 지운 도장의 그림은 치운다
+        self.placed_stamp_textures.retain(|k, _| {
+            keys.contains(k)
+                || self.annots.iter().any(|a| match a {
+                    Annot::Stamp { image, .. } => {
+                        (image.width(), image.height(), image.as_bytes().len()) == *k
+                    }
+                    _ => false,
+                })
+        });
     }
 
     fn stamp_texture(&mut self, ctx: &egui::Context, index: usize) -> Option<egui::TextureHandle> {
@@ -1135,6 +1191,7 @@ impl App {
             return;
         };
         let logical = tex.size_vec2() / ppp;
+        self.prepare_placed_stamps(ctx, page);
 
         ui.vertical_centered(|ui| {
             let resp = ui.add(
@@ -1290,31 +1347,40 @@ impl App {
                         to_c32(*color),
                     );
                 }
-                Annot::Stamp { rect, .. } => {
-                    // 그림 자체는 저장할 때 들어간다. 화면에는 자리만 보여 준다.
+                Annot::Stamp { rect, image, rotation_deg, .. } => {
                     let (x, y) = map.to_screen((rect.x, rect.y));
                     let r = egui::Rect::from_min_size(
                         egui::pos2(x, y),
                         egui::vec2(map.len_to_screen(rect.w), map.len_to_screen(rect.h)),
                     );
-                    painter.rect_filled(
-                        r,
-                        2.0,
-                        egui::Color32::from_rgba_unmultiplied(60, 140, 240, 40),
-                    );
-                    painter.rect_stroke(
-                        r,
-                        2.0,
-                        egui::Stroke::new(1.5, egui::Color32::from_rgb(60, 140, 240)),
-                        egui::StrokeKind::Middle,
-                    );
-                    painter.text(
-                        r.center(),
-                        egui::Align2::CENTER_CENTER,
-                        "도장",
-                        egui::FontId::proportional(12.0),
-                        egui::Color32::from_rgb(60, 140, 240),
-                    );
+                    let key = (image.width(), image.height(), image.as_bytes().len());
+                    match self.placed_stamp_textures.get(&key) {
+                        Some(tex) => {
+                            // 찍은 그대로 보여 준다 — 저장하기 전에도 어떻게 들어갈지 보인다
+                            let mut mesh = egui::Mesh::with_texture(tex.id());
+                            mesh.add_rect_with_uv(
+                                r,
+                                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                                egui::Color32::WHITE,
+                            );
+                            if rotation_deg.abs() > 0.01 {
+                                // 화면에서도 같은 각도로 기울여 보여 준다
+                                mesh.rotate(
+                                    egui::emath::Rot2::from_angle(rotation_deg.to_radians()),
+                                    r.center(),
+                                );
+                            }
+                            painter.add(egui::Shape::mesh(mesh));
+                        }
+                        None => {
+                            // 그림을 아직 못 올렸으면 자리만 알린다
+                            painter.rect_filled(
+                                r,
+                                2.0,
+                                egui::Color32::from_rgba_unmultiplied(60, 140, 240, 40),
+                            );
+                        }
+                    }
                 }
             }
 
