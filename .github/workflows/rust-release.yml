@@ -37,12 +37,14 @@ jobs:
             lib: bin/pdfium.dll
             bin: ipdf.exe
             asset: ipdf-windows-x64.exe
+            probe: ipdf-probe-windows-x64.exe
           - os: ubuntu-latest
             label: Linux (x64)
             pdfium: pdfium-linux-x64.tgz
             lib: lib/libpdfium.so
             bin: ipdf
             asset: ipdf-linux-x64
+            probe: ipdf-probe-linux-x64
 
     steps:
       - uses: actions/checkout@v4
@@ -100,20 +102,29 @@ jobs:
 
       - name: 이름 붙이기
         shell: bash
-        run: cp "rust/target/release/${{ matrix.bin }}" "${{ matrix.asset }}"
+        run: |
+          cp "rust/target/release/${{ matrix.bin }}" "${{ matrix.asset }}"
+          # 진단 도구도 같이 낸다. 프로그램 창이 안 뜰 때 이것을 명령 프롬프트에서
+          # 돌리면 무엇이 잘못됐는지 글로 보인다 (창 없는 빌드는 오류가 안 보인다).
+          cp "rust/target/release/examples/probe${{ runner.os == 'Windows' && '.exe' || '' }}" \
+             "${{ matrix.probe }}"
 
       - name: 결과물 올리기 (Actions 화면에서 받기)
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.asset }}
-          path: ${{ matrix.asset }}
+          path: |
+            ${{ matrix.asset }}
+            ${{ matrix.probe }}
           retention-days: 90
 
       - name: 릴리스에 올리기 (태그를 밀었을 때만)
         if: startsWith(github.ref, 'refs/tags/rust-v')
         uses: softprops/action-gh-release@v2
         with:
-          files: ${{ matrix.asset }}
+          files: |
+            ${{ matrix.asset }}
+            ${{ matrix.probe }}
           name: iPDF 네이티브 판 ${{ github.ref_name }}
           body: |
             ## 받아서 바로 쓰는 iPDF (네이티브 판)
