@@ -11,6 +11,8 @@ pub mod doc;
 // 통합 테스트가 doc::Document 로 쓰므로 모듈도 공개한다
 pub mod pages;
 pub mod print;
+#[cfg(target_os = "windows")]
+pub mod print_win;
 pub mod render;
 
 pub use annot::{Annot, Color, FontSource, Rect};

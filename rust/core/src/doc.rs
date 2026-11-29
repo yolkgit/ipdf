@@ -26,6 +26,12 @@ fn pdfium() -> Result<&'static Pdfium> {
     })
 }
 
+/// 이 스레드의 PDFium 을 빌려 준다. 윈도우 직접 인쇄처럼 바인딩이 직접 필요할 때 쓴다.
+pub(crate) fn with_pdfium<T>(f: impl FnOnce(&'static Pdfium) -> Result<T>) -> Result<T> {
+    let p = pdfium()?;
+    f(p)
+}
+
 /// 열려 있는 PDF 한 개.
 pub struct Document {
     inner: PdfDocument<'static>,

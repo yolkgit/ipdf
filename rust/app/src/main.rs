@@ -259,10 +259,14 @@ impl App {
             // 어느 길로 처리됐는지 그대로 알려 준다 — 인쇄 창이 안 뜰 때 다음에 뭘 할지 알 수 있다
             Ok(outcome) => {
                 let msg = outcome.message();
-                if matches!(outcome, print::PrintOutcome::SentToPrinter) {
-                    self.status.info(msg);
-                } else {
-                    self.status.error(msg); // 눈에 띄게 — 사람이 더 할 일이 있다
+                match outcome {
+                    // 제대로 처리된 경우 — 더 할 일이 없다
+                    print::PrintOutcome::PrintedDirectly(_)
+                    | print::PrintOutcome::Cancelled
+                    | print::PrintOutcome::SentToPrinter => self.status.info(msg),
+                    // 사람이 더 해야 할 일이 있다 — 눈에 띄게
+                    print::PrintOutcome::OpenedInViewer
+                    | print::PrintOutcome::RevealedInFolder(_) => self.status.error(msg),
                 }
             }
             Err(e) => self.status.error(format!("{e}")),

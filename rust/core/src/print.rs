@@ -53,6 +53,10 @@ pub fn prepare(doc: &Document, annots: &[Annot], font: &FontSource) -> Result<Pa
 /// 환경마다 되는 방법이 달라서, 어느 길로 갔는지 쓰는 사람에게 알려 준다.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PrintOutcome {
+    /// 이 프로그램이 프린터에 직접 찍었다 (가장 바라는 결과)
+    PrintedDirectly(usize),
+    /// 쓰는 사람이 인쇄 창에서 취소했다
+    Cancelled,
     /// 인쇄 명령이 들어갔다 (보통 인쇄 대화상자가 뜬다)
     SentToPrinter,
     /// 인쇄 명령이 막혀서, 기본 PDF 프로그램으로 열었다. 거기서 Ctrl+P 를 누르면 된다
@@ -65,6 +69,8 @@ impl PrintOutcome {
     /// 쓰는 사람에게 보여 줄 한 줄.
     pub fn message(&self) -> String {
         match self {
+            PrintOutcome::PrintedDirectly(n) => format!("{n}쪽을 프린터로 보냈습니다."),
+            PrintOutcome::Cancelled => "인쇄를 취소했습니다.".into(),
             PrintOutcome::SentToPrinter => "인쇄를 보냈습니다. 인쇄 창이 뜨면 프린터를 고르세요.".into(),
             PrintOutcome::OpenedInViewer => {
                 "인쇄 명령이 막혀서 PDF 프로그램으로 열었습니다. 그 창에서 Ctrl+P 를 누르세요.".into()
@@ -152,10 +158,37 @@ pub fn send_to_printer(pdf: &Path) -> Result<PrintOutcome> {
 }
 
 /// 준비부터 보내기까지 한 번에.
+///
+/// 윈도우에서는 **이 프로그램이 직접** 프린터에 찍는다. 다른 PDF 프로그램을
+/// 거치지 않으므로, PDF 기본 프로그램이 무엇으로 잡혀 있든 상관없다.
+/// 직접 찍기가 안 되는 경우에만 운영체제에 넘긴다.
 pub fn print(doc: &Document, annots: &[Annot], font: &FontSource) -> Result<PrintOutcome> {
     let file = prepare(doc, annots, font)?;
+
+    #[cfg(target_os = "windows")]
+    {
+        match crate::doc::with_pdfium(|p| crate::print_win::print_with_dialog(p, &file)) {
+            Ok(crate::print_win::WinPrintResult::Printed(n)) => {
+                let _ = std::fs::remove_file(&file); // 다 찍었으면 사본은 치운다
+                return Ok(PrintOutcome::PrintedDirectly(n));
+            }
+            Ok(crate::print_win::WinPrintResult::Cancelled) => {
+                let _ = std::fs::remove_file(&file);
+                return Ok(PrintOutcome::Cancelled);
+            }
+            Err(e) => {
+                // 직접 찍기가 막혔다 — 운영체제에 넘겨 본다
+                tracing_hint(&e);
+            }
+        }
+    }
+
     send_to_printer(&file)
 }
+
+/// 직접 인쇄가 막혔을 때 남기는 자취. 지금은 조용히 넘어가고 다음 방법을 쓴다.
+#[cfg(target_os = "windows")]
+fn tracing_hint(_e: &Error) {}
 
 #[cfg(test)]
 mod tests {

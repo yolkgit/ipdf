@@ -17,3 +17,15 @@ default = []
 # PDFium 을 실행 파일 안에 넣는다 (받는 사람은 파일 하나만 있으면 된다).
 # 넣을 파일은 IPDF_EMBED_PDFIUM 환경변수로 알려 준다.
 embed-pdfium = []
+
+# ── 윈도우에서만 ──────────────────────────────────────────────
+# 프로그램이 직접 프린터에 그린다 (다른 PDF 프로그램을 거치지 않는다).
+# 기능(feature)이 아니라 타깃별 의존성으로 둔다 — 기능은 타깃을 가리지 못한다.
+[target.'cfg(target_os = "windows")'.dependencies]
+pdfium-render = { version = "0.8.37", features = ["pdfium_use_win32"] }
+windows = { version = "0.62", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Gdi",
+  "Win32_UI_Controls_Dialogs",
+  "Win32_Storage_Xps",
+] }
